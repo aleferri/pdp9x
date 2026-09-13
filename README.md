@@ -26,16 +26,16 @@ Python 3.8 or later, no dependencies.
 Assembly is done with [casmeleon](https://github.com/aleferri/casmeleon), a
 retargetable assembler in Go by aleferri:
 
-One patch is needed, `patches/casmeleon-org-places-by-address.patch`: the memory
-map below cannot be assembled without it. Two older changes this machine carried
-were merged upstream in `6af03b3`, so their patches are gone; the three
-directives they and this one concern are described below.
+Nothing needs patching. Three changes this machine needed were merged upstream:
+`.dd` and quote escapes in `6af03b3`, and the `.org` fix in `8f92808` — without
+that last one the memory map below cannot be assembled at all. The three
+directives are described below because they are what makes an 18-bit target
+possible; `patches/` keeps the `.org` fix and says why.
 
 ```
 git clone --depth 1 https://github.com/aleferri/casmeleon
 cd casmeleon
 GOPROXY=direct GOSUMDB=off GOFLAGS=-mod=mod go get github.com/aleferri/casmvm@v0.2.9
-git apply /path/to/pdp9x/patches/casmeleon-org-places-by-address.patch
 GOPROXY=direct GOSUMDB=off go build -o casmeleon ./cmd/casmeleon
 ```
 
@@ -66,14 +66,14 @@ next `"` closed it, so a string could never contain one. It now honours `\\`,
 `\"`, `\n`, `\r`, `\t` and `\0`, with an unknown escape yielding the character
 itself so a stray backslash is never silently dropped.
 
-`.org` is the one that still needs patching. It places what follows at an
-address; `.advance` pads up to one. The difference only matters if a file wants
+`.org` places what follows at an address; `.advance` pads up to one. The difference only matters if a file wants
 to lay out regions in an order other than the order it reads in, which is
 exactly what putting the interpreter above the arena wants. As shipped `.org`
 did nothing: the driver skips items whose bytes cannot have changed and
 recomputes the address after them from the byte count, which is right for
 `.advance` and wrong for a directive that emits nothing, so a skipped `.org`
-silently did not move the address. `patches/README.md` has the rest.
+silently did not move the address. Fixed upstream in `8f92808`;
+`patches/README.md` has the rest.
 
 Then, from this directory:
 
@@ -321,7 +321,7 @@ advancing is a single `IXC`, both inline. As subroutines they cost a `CAL`, a
 whole run from 69788 cycles to 51510, **26 percent**. A routine that needs `IX`
 for its own indexing saves it first, which is `FVAR`, `PNUM`, `PUTC`, the store
 side of `SET`, and `MUL` in the library. FOCAL's three-way `IF` needs the sign of a value, and the
-`RLA` then `GLK` idiom hands it over as a 0 or 1 word without a branch.
+`RAL` then `GLK` idiom hands it over as a 0 or 1 word without a branch.
 
 Two things dominated the interpreter before they were fixed, and neither was
 the evaluator. Reading the current character was a subroutine call: moving the
@@ -611,10 +611,22 @@ included — the length word, the walk that replaced the index, and `CNLOOK`:
 
 | | before | now | |
 |---|---|---|---|
-| `focal.bin`, sum.fc | 49167 cycles | **39479** | −19.7% |
-| loop.fc | 196042 cycles | **157139** | −19.8% |
-| hamurabi | 650039 instrs | **603783** | −7.1% |
-| do.fc | — | 23269 instrs | sample rewritten, not comparable |
+| `focal.bin`, sum.fc | 49167 cycles | **39141** | −20.4% |
+| loop.fc | 196042 cycles | **153193** | −21.9% |
+| hamurabi | 650039 instrs | **592632** | −8.8% |
+| do.fc | — | 21845 instrs | sample rewritten, not comparable |
+
+The last of that came from using the index register as a register. `TADX` adds
+memory straight into `IX`, `ANDX` masks in it, and `LIX (p),X` loads it through
+a pointer — all three since the first commit, and the interpreter used `TADX`
+once in three thousand lines while the sieve variants in `bin/` are *built* on
+it. `LINEXT`, which steps a line in every jump, was moving the length through
+`AC` and a scratch cell to get it into `IX`; the dispatch was masking a letter
+in `AC` to index a table with it. Doing both in `IX` is 16 cycles a line and 5
+a command. Loading zero or one into `IX` from a constant cell, 48 sites, is a
+memory reference where `CLX` and `ONEX` are not, and that one is worth about a
+tenth of a percent — the register bit's own contribution, and the smallest of
+the three.
 
 The sieve numbers elsewhere in this file are untouched by any of it: 912398
 cycles down to 514770 still, since none of this is on that path.

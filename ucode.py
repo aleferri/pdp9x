@@ -24,9 +24,9 @@ FIELDS = [
     ("ASRC",  3, "NONE AC IX SP T PC FROMIR"),
     ("BSRC",  2, "DI IRF11 IRF12 DEV"),
     ("ALU",   4, "ADD AND OR XOR PASSA PASSB SHL SHR ROL ROR CMA FROMIR DEC ADD1 DECB G1"),
-    ("DOSRC", 3, "HOLD FROMIR LPC ALU AC IX SP"),
+    ("DOSRC", 3, "HOLD FROMIR PC ALU AC IX SP L"),
     ("RDST",  3, "NONE AC IX SP T PC DO FROMIR"),
-    ("LCTL",  2, "HOLD FROMALU FROMDI"),
+    ("LCTL",  2, "HOLD FROMALU FROMDI FROMDI0"),
     ("ARSRC", 3, "HOLD ALU PC PCNEXT DI PAGE STACK STACKR"),
     ("MEM",   2, "IDLE RD WR IO"),
     
@@ -92,7 +92,7 @@ u("FETCH_A", MEM="RD", ARSRC="PCNEXT", SEQ="MAP",
 # The operate group needs no operand and never disturbs AR, so the whole
 # instruction is the fetch after it: one cycle at steady state.
 u("FETCH_G", MEM="RD", ARSRC="PCNEXT", SEQ="MAP",
-  ASRC="AC", ALU="G1")
+  ASRC="FROMIR", ALU="G1", RDST="FROMIR", LCTL="FROMALU")
 
 # ---- effective address ----------------------------------------------
 u("EA_ZP",  ARSRC="ALU", ASRC="FROMIR", BSRC="IRF11", ALU="PASSB", DOSRC="FROMIR", SEQ="MAP2")
@@ -142,16 +142,32 @@ u("SKIP",   ARSRC="PCNEXT", SEQ="JUMP", NA="FETCH")  # PCNEXT is the increment
 u("OP_JMP", ASRC="NONE", ALU="PASSB", RDST="PC", ARSRC="HOLD", SEQ="NEXT")
 u(          ARSRC="PC", SEQ="JUMP", NA="FETCH")
 
+# Opcode 10 addresses the zero page directly, so its two mode bits say what to
+# do instead: 13 the direction, which ALU=FROMIR reads, and 12 whether to skip.
+# The skip cannot be a condition code -- CC has all four of its encodings spent
+# -- so the map picks one of two sequences, and the one that does not skip is a
+# cycle shorter for having no branch.
+u("JA_ZS",  ARSRC="ALU", ASRC="NONE", BSRC="IRF12", ALU="PASSB",
+            SEQ="JUMP", NA="OP_ISZ")
+u("JA_ZN",  ARSRC="ALU", ASRC="NONE", BSRC="IRF12", ALU="PASSB",
+            SEQ="JUMP", NA="OP_INC")
+
+u("OP_INC", MEM="RD", SEQ="NEXT")
+u(          ASRC="NONE", BSRC="DI", ALU="FROMIR", DOSRC="ALU", SEQ="NEXT")
+u(          MEM="WR", ARSRC="PC", SEQ="JUMP", NA="FETCH")
+
 u("OP_ISZ", MEM="RD", SEQ="NEXT")
 u(          ASRC="NONE", BSRC="DI", ALU="FROMIR", DOSRC="ALU", SEQ="NEXT")
 u(          MEM="WR", SEQ="BRANCH", CC="Z", NA="SKIP")
 u(          ARSRC="PC", SEQ="JUMP", NA="FETCH")
 
 # ---- operate ---------------------------------------------------------
-# Group 1 is dedicated logic, not a general ALU function: one microinstruction
-# applies every selected microoperation to AC, L and IX at once, which is why
-# it does not go through RDST.
-u("G1",     ASRC="AC", ALU="G1", ARSRC="PC", SEQ="JUMP", NA="FETCH")
+# Group 0 is dedicated logic rather than a general ALU function -- one
+# microinstruction applies every selected microoperation at once -- but it reads
+# and writes one register chosen by IR bit 11, so it uses the same source and
+# destination paths as opcodes 0-7 rather than reaching round them.
+u("G1",     ASRC="FROMIR", ALU="G1", RDST="FROMIR", LCTL="FROMALU",
+            ARSRC="PC", SEQ="JUMP", NA="FETCH")
 # The skip folds as well, by the same trick the interrupt check uses: the
 # fetch reads the next word speculatively and, when the condition turns out to
 # hold, suppresses the IR load, steps PC once more and reads again.  Not taken
@@ -166,11 +182,13 @@ u("G3",     SEQ="MAPMASK")
 
 u("PSH_SP", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="SP", SEQ="NEXT")
 u(          MEM="WR", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
-u("PSH_LPC",ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="LPC", SEQ="NEXT")
+u("PSH_PC", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="PC", SEQ="NEXT")
 u(          MEM="WR", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
 u("PSH_IX", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="IX", SEQ="NEXT")
 u(          MEM="WR", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
 u("PSH_AC", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="AC", SEQ="NEXT")
+u(          MEM="WR", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
+u("PSH_L",  ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="L", SEQ="NEXT")
 u(          MEM="WR", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
 
 u("POP_AC", ARSRC="STACKR", SEQ="NEXT")
@@ -179,9 +197,12 @@ u(          BSRC="DI", ALU="PASSB", RDST="AC", ARSRC="PC", ICTL="IFROMIR", SEQ="
 u("POP_IX", ARSRC="STACKR", SEQ="NEXT")
 u(          MEM="RD", SPUP="U1", SEQ="NEXT")
 u(          BSRC="DI", ALU="PASSB", RDST="IX", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
-u("POP_LPC",ARSRC="STACKR", SEQ="NEXT")
+u("POP_PC", ARSRC="STACKR", SEQ="NEXT")
 u(          MEM="RD", SPUP="U1", SEQ="NEXT")
-u(          ARSRC="DI", RDST="PC", LCTL="FROMDI", ICTL="IFROMIR", SEQ="MAPMASK")
+u(          ARSRC="DI", RDST="PC", ICTL="IFROMIR", SEQ="MAPMASK")
+u("POP_L",  ARSRC="STACKR", SEQ="NEXT")
+u(          MEM="RD", SPUP="U1", SEQ="NEXT")
+u(          ARSRC="PC", LCTL="FROMDI0", ICTL="IFROMIR", SEQ="MAPMASK")
 u("POP_SP", ARSRC="STACKR", SEQ="NEXT")
 u(          MEM="RD", SEQ="NEXT")
 u(          BSRC="DI", ALU="PASSB", RDST="SP", ARSRC="PC", ICTL="IFROMIR", SEQ="MAPMASK")
@@ -189,13 +210,13 @@ u(          BSRC="DI", ALU="PASSB", RDST="SP", ARSRC="PC", ICTL="IFROMIR", SEQ="
 # CAL pushes first and forms the target afterwards, so it needs nowhere to keep
 # it: the address sequences already load PC, and there are four of them because
 # the exit differs by addressing mode.
-u("CAL_PG", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="LPC", SEQ="NEXT")
+u("CAL_PG", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="PC", SEQ="NEXT")
 u(          MEM="WR", SEQ="JUMP", NA="JMP_PG")
-u("CAL_IX", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="LPC", SEQ="NEXT")
+u("CAL_IX", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="PC", SEQ="NEXT")
 u(          MEM="WR", SEQ="JUMP", NA="JMP_IDX")
-u("CAL_IN", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="LPC", SEQ="NEXT")
+u("CAL_IN", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="PC", SEQ="NEXT")
 u(          MEM="WR", SEQ="JUMP", NA="JMP_IN1")
-u("CAL_XI", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="LPC", SEQ="NEXT")
+u("CAL_XI", ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="PC", SEQ="NEXT")
 u(          MEM="WR", SEQ="JUMP", NA="JMP_IX1")
 u("FETCH_I",MEM="RD", ARSRC="PCNEXT", ICTL="IFROMIR", SEQ="MAP")
 
@@ -204,7 +225,10 @@ u("FETCH_I",MEM="RD", ARSRC="PCNEXT", ICTL="IFROMIR", SEQ="MAP")
 # increment, so PC still names the instruction thrown away, which is exactly
 # what has to be pushed.  The vector entry is the device number, which comes
 # from the priority encoder and therefore needs a bus source of its own.
-u("IRQ",    ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="LPC",
+# Entry pushes PC and nothing else.  It does not touch L, so the handler's
+# first instruction still sees the interrupted program's link and saves it in
+# the same mask as AC and IX.
+u("IRQ",    ASRC="SP", ALU="DEC", RDST="SP", ARSRC="STACK", DOSRC="PC",
             ICTL="ICLR", SEQ="NEXT")
 u(          MEM="WR", SEQ="NEXT")
 u(          BSRC="DEV", ALU="PASSB", ARSRC="ALU", SEQ="NEXT")
@@ -242,9 +266,9 @@ def maps():
                 m1.append(LBL[["JMP_PG", "JMP_IDX", "JMP_IN1", "JMP_IX1"][mm]])
             elif op == 8:                         # CAL: push, then the address
                 m1.append(LBL[["CAL_PG", "CAL_IX", "CAL_IN", "CAL_XI"][mm]])
-            elif op in (10, 11):                  # ISZ and DSZ keep the zero page
-                m1.append(LBL[jz[mm]])
-            elif op in (12, 13):
+            elif op == 10:                        # direct only; bit 12 is the skip
+                m1.append(LBL["JA_ZS" if (mm & 1) else "JA_ZN"])
+            elif op in (11, 12, 13):              # 11 freed by the merge
                 m1.append(LBL["TRAP"])
             elif op == 14:
                 m1.append(LBL["IOT"])
@@ -370,7 +394,14 @@ class Micro:
             # one drives ALU_L, which is the whole difference between TAD and
             # TAS and is not visible in the four bit function field.
             name = {0: "ADD", 1: "ADDV", 2: "AND", 3: "XOR", 5: "PASSB",
-                    7: "OR", 10: "ADD1", 11: "DECB"}.get((self.ir >> 14) & 0xF, "PASSB")
+                    7: "OR"}.get((self.ir >> 14) & 0xF)
+            if name is None:
+                # opcode 10 carries its direction in bit 13, having no
+                # addressing modes left to spend the bit on
+                if ((self.ir >> 14) & 0xF) == 10:
+                    name = "DECB" if (self.ir >> 13) & 1 else "ADD1"
+                else:
+                    name = "PASSB"
             if name == "ADDV":
                 s = (a + b) & W
                 v = 1 if ((a >> 17) & 1) == ((b >> 17) & 1) and ((s >> 17) & 1) != ((a >> 17) & 1) else 0
@@ -407,39 +438,36 @@ class Micro:
         raise NotImplementedError(n)
 
     def group1(self, a):
-        """The operate group, in the order the specification fixes: clear,
-        complement, increment, then shift or rotate."""
+        """Operate group 0.  Bit 11 selects the register, exactly as it does for
+        opcodes 0-7, so this reads and writes AC or IX through the same mux.
+        Order: clear, complement, increment, then shift or rotate."""
         w, l = self.ir, self.l
-        ac = a
-        if (w >> 11) & 1:
-            ac = 0
+        r = a
         if (w >> 10) & 1:
-            l = 0
+            r = 0
         if (w >> 9) & 1:
-            ac ^= W
+            l = 0
         if (w >> 8) & 1:
-            l ^= 1
-        if (w >> 3) & 1:
-            ac = (ac + 1) & W
-        if (w >> 2) & 1:
-            self.ix = (self.ix + 1) & W
+            r ^= W
         if (w >> 7) & 1:
-            n = ((ac << 1) | l) & W
-            l = (ac >> 17) & 1
-            ac = n
+            l ^= 1
+        if (w >> 2) & 1:
+            r = (r + 1) & W
         if (w >> 6) & 1:
-            n = ((l << 17) | (ac >> 1)) & W
-            l = ac & 1
-            ac = n
+            n = ((r << 1) | l) & W
+            l = (r >> 17) & 1
+            r = n
         if (w >> 5) & 1:
-            ac = (ac << 1) & W
+            n = ((l << 17) | (r >> 1)) & W
+            l = r & 1
+            r = n
         if (w >> 4) & 1:
-            ac = ((ac >> 1) | (ac & 0o400000)) & W
+            r = (r << 1) & W
+        if (w >> 3) & 1:
+            r = ((r >> 1) | (r & 0o400000)) & W
         if w & 1:
             self.halted = True
-        self.ac = ac
-        self.l = l
-        return ac, l
+        return r, l
 
     def reg_of_ir(self):
         return "IX" if (self.ir >> 11) & 1 else "AC"
@@ -507,8 +535,10 @@ class Micro:
         ds = f("DOSRC")
         if ds == SYM[("DOSRC", "FROMIR")]:
             self.do = self.ix if (self.ir >> 11) & 1 else self.ac
-        elif ds == SYM[("DOSRC", "LPC")]:
-            self.do = (self.l << 17) | self.pc
+        elif ds == SYM[("DOSRC", "PC")]:
+            self.do = self.pc
+        elif ds == SYM[("DOSRC", "L")]:
+            self.do = self.l & 1
         elif ds == SYM[("DOSRC", "ALU")]:
             self.do = r
         elif ds == SYM[("DOSRC", "AC")]:
@@ -544,12 +574,12 @@ class Micro:
         elif dst == "PC":
             pc_pending = True
 
-        if f("ALU") == SYM[("ALU", "G1")]:
-            dst = "NONE"
         if f("LCTL") == SYM[("LCTL", "FROMALU")]:
             self.l = lout
         elif f("LCTL") == SYM[("LCTL", "FROMDI")]:
             self.l = (self.di >> 17) & 1
+        elif f("LCTL") == SYM[("LCTL", "FROMDI0")]:
+            self.l = self.di & 1          # L popped as a word of its own
 
         if f("ICTL") == SYM[("ICTL", "ICLR")]:
             self.i = 0
@@ -592,7 +622,7 @@ class Micro:
             # increment, because the concatenation wants that one
             self.pgl = ((self.pc - 1) >> 12) & 0x1F
             self.ir = newir
-            self.msk = newir & 0xF
+            self.msk = newir & 0x1F
             self.instrs += 1
 
         self.cycles += 1
@@ -631,15 +661,15 @@ class Micro:
             if self.msk == 0:
                 self.upc = LBL["FETCH_I"]
             elif not (self.ir >> 11) & 1:        # push walks upward
-                for bit, lab in ((0, "PSH_SP"), (1, "PSH_LPC"),
-                                 (2, "PSH_IX"), (3, "PSH_AC")):
+                for bit, lab in ((0, "PSH_SP"), (1, "PSH_PC"), (2, "PSH_IX"),
+                                 (3, "PSH_AC"), (4, "PSH_L")):
                     if (self.msk >> bit) & 1:
                         self.msk &= ~(1 << bit)
                         self.upc = LBL[lab]
                         break
             else:                                 # pop walks downward
-                for bit, lab in ((3, "POP_AC"), (2, "POP_IX"),
-                                 (1, "POP_LPC"), (0, "POP_SP")):
+                for bit, lab in ((4, "POP_L"), (3, "POP_AC"), (2, "POP_IX"),
+                                 (1, "POP_PC"), (0, "POP_SP")):
                     if (self.msk >> bit) & 1:
                         self.msk &= ~(1 << bit)
                         self.upc = LBL[lab]
@@ -654,9 +684,11 @@ class Micro:
         instruction costs its population count and nothing else."""
         if self.msk == 0:
             return LBL["FETCH_I"]
-        order = ((0, "PSH_SP"), (1, "PSH_LPC"), (2, "PSH_IX"), (3, "PSH_AC")) \
+        order = ((0, "PSH_SP"), (1, "PSH_PC"), (2, "PSH_IX"),
+                 (3, "PSH_AC"), (4, "PSH_L")) \
             if not (self.ir >> 11) & 1 else \
-            ((3, "POP_AC"), (2, "POP_IX"), (1, "POP_LPC"), (0, "POP_SP"))
+            ((4, "POP_L"), (3, "POP_AC"), (2, "POP_IX"),
+             (1, "POP_PC"), (0, "POP_SP"))
         for bit, lab in order:
             if (self.msk >> bit) & 1:
                 self.msk &= ~(1 << bit)

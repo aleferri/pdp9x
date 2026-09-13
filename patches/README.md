@@ -1,6 +1,7 @@
 # casmeleon patches
 
-One patch, and it is required: `asm/focal.s` cannot be assembled without it.
+None are required: everything here is upstream. The patch is kept because it
+records why `.org` can be relied on, and because an old checkout still needs it.
 
 ## `casmeleon-org-places-by-address.patch`
 
@@ -31,8 +32,9 @@ where it reads best. `asm/arithlib.s` places its variables and its code with one
 `.org` each; before the fix it had to be split into two files so an including
 program could interleave them with its own regions.
 
-Worth sending upstream: `.org` is broken for anyone, not just for an 18-bit
-machine, and the fix is six lines.
+Merged upstream as `8f92808`, "fix the bug of .org and extend its capabilities",
+byte for byte the same change. A checkout at or after that commit needs nothing;
+one before it needs this.
 
 ## Removed
 

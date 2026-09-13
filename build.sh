@@ -5,9 +5,11 @@ set -e
 CASM=${CASM:-casmeleon}
 mkdir -p bin
 python3 gen_casm.py
+python3 gen_pow10.py
 python3 mkprog.py "${FOCAL:-focal/sum.fc}" asm/program.s
 for f in asm/*.s; do
-    case "$f" in asm/arithlib.s|asm/program.s) continue;; esac   # included, not standalone
+    # included by others, or data, or the float check harness: not programs
+    case "$f" in asm/arithlib.s|asm/program.s|asm/fltlib.s|asm/pow10.s|asm/ft.s) continue;; esac
     b=$(basename "$f" .s)
     "$CASM" -lang=pdp9x.casm -byteSize=32 -endian=big -export=bin "$f" >/dev/null
     mv "asm/$b.bin" "bin/$b.bin"
@@ -15,7 +17,7 @@ for f in asm/*.s; do
 done
 rm -f asm/*.export.txt
 # extra FOCAL images, one per sample program
-for p in loop do ask for func keys types tyerr more arr brk hamurabi lunar rnd twoch grow bounds long exprt fnt fort abbrev comment diag if3 seven erase; do
+for p in loop do ask for func keys types tyerr more arr brk hamurabi lunar rnd twoch grow bounds long exprt fnt fort abbrev comment diag if3 seven erase divzero; do
     python3 mkprog.py "focal/$p.fc" asm/program.s >/dev/null
     "$CASM" -lang=pdp9x.casm -byteSize=32 -endian=big -export=bin asm/focal.s >/dev/null
     mv asm/focal.bin "bin/focal_$p.bin"

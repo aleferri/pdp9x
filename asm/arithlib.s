@@ -77,14 +77,14 @@ MNTXT:  .dd    45
 ; ABS1 / ABS2: strip the sign of M1 / M2 without branching.  Only DIV needs
 ; these: restoring division requires genuinely unsigned operands, while the
 ; low word of a two's complement product is sign agnostic.
-;   RLA puts bit 17 in L, GLK rotates L into a cleared AC, so the sign
+;   RAL puts bit 17 in L, GLK rotates L into a cleared AC, so the sign
 ;   becomes a 0/1 word.  Negating it gives a mask of all ones or all
 ;   zeros, and (V xor mask) + sign is the two's complement magnitude.
 ;   No skip, so there is no polarity to get wrong.
 ; =====================================================================
 ABS1:   LAC     M1
         PSH     AC
-        RLA                     ; L <- sign bit
+        RAL                     ; L <- sign bit
         GLK                     ; AC <- sign bit, L <- 0
         DAC     SG1
         CIA                     ; AC <- -sign: all ones, or all zeros
@@ -97,7 +97,7 @@ ABS1:   LAC     M1
 
 ABS2:   LAC     M2
         PSH     AC
-        RLA
+        RAL
         GLK
         DAC     SG2
         CIA
@@ -138,7 +138,7 @@ MUL:    PSH     IX              ; the caller may be keeping an index here
         TAD     M1              ; L = 1 when M1 >= M2.  Note that M2 = 0 gives
         SKL                     ; no carry and swaps needlessly: harmless, and
         CAL     SWAP            ; cheaper than special casing it.
-        LIX     NIL
+        CLX
         LAC     M2
 .loop:  LSR                     ; L <- bit 0, multiplier >>= 1
         SKNL
@@ -185,7 +185,7 @@ MUL36:  PSH     IX
         LAC     N18
         DAC     MCNT
 .loop:  LAC     MDL             ; the pair doubles, low word's top bit moving up
-        RLA
+        RAL
         GLK
         DAC     MDT
         LAC     MDH
@@ -196,7 +196,7 @@ MUL36:  PSH     IX
         LSL
         DAC     MDL
         LAC     M1              ; take the multiplicand's top bit
-        RLA
+        RAL
         GLK
         SKNZ
         JMP     .noadd
@@ -234,7 +234,7 @@ MUL36:  PSH     IX
 DIV36:  PSH     IX
         LAC     M2
         SKNZ
-        JMP     .zero
+        JMP     .zero36
         LAC     M2
         CIA
         DAC     NDVR
@@ -254,11 +254,16 @@ DIV36:  PSH     IX
         DAC     MDL
         DAC     MRES            ; the low word, for callers that want one
         POP     IX
+        LAC     MRES
+        CLL                     ; L clear: the division happened
         RET
-.zero:  CLA
-        DAC     MRES
-        DAC     MREM
+.zero36: CLA                    ; a zero divisor.  The pair is cleared as well:
+        DAC     MRES            ; leaving it alone handed the dividend back as
+        DAC     MREM            ; the quotient, which reads as an answer
+        DAC     MDH
+        DAC     MDL
         POP     IX
+        STL                     ; and L carries the news
         RET
 
 ; D18: AC is the running remainder coming in and going out, D18L the word being
@@ -271,7 +276,7 @@ D18:    DAC     D18R
         LSL
         DAC     D18L
         LAC     D18R
-        RLA
+        RAL
         DAC     D18R
         TAD     NDVR            ; L = 1 when the remainder reaches the divisor
         SKL
@@ -310,7 +315,7 @@ DIV:    LAC     M2
         LSL
         DAC     M1
         LAC     MREM            ; and into the remainder from below
-        RLA
+        RAL
         DAC     MREM
         TAD     NDVR            ; L = 1 when MREM >= divisor
         SKL
@@ -331,11 +336,13 @@ DIV:    LAC     M2
         POP     AC
         CAL     NEGR
         DAC     MREM
-        LAC     MRES            ; the quotient is the return value
-        RET
-.zero:  CLA
-        DAC     MRES
-        DAC     MREM
+        LAC     MRES            ; the quotient is the return value, and L says
+        CLL                     ; the division happened.  Last, because every
+        RET                     ; TAD above writes L as its carry
+.zero:  CLA                     ; a zero divisor: no value can mean "no answer"
+        DAC     MRES            ; when the quotient's domain is the whole word,
+        DAC     MREM            ; so the news goes in L
+        STL
         RET
 
 ; =====================================================================
@@ -442,6 +449,8 @@ DIVS36: CAL     ABS2
         XOR     SG2
         DAC     NEG
         CAL     DIV36
+        PSH     L               ; the sign fixup below uses TAD, which writes L,
+                                ; so DIV36's verdict goes on the stack
         LAC     NEG
         SKNZ
         JMP     .ddone
@@ -460,7 +469,8 @@ DIVS36: CAL     ABS2
         LAC     MDH
         IAC
         DAC     MDH
-.ddone: LAC     MDL
+.ddone: POP     L               ; and comes back once the arithmetic is done
+        LAC     MDL
         DAC     MRES
         RET
 
@@ -608,7 +618,6 @@ DECMND: POP     IX
         RET
 DECMNC:
         DAC     (DBUFP) , X
-        IXC
-        ISZ     MSRC
-        NOP
+        INX
+        INC     MSRC
         JMP     DECMNL

@@ -192,7 +192,8 @@ adder already does.
 ### Operate
 
 ```
-40 G1:     A=AC, ALU=per the microinstruction bits, R→AC, L←ALU_L if enabled,
+40 G1:     A=R(ir[11]), ALU=per the microinstruction bits, R→R(ir[11]),
+           L←ALU_L if enabled,
            AR←PC, SEQ=FETCH
 44 G2:     SEQ=BRANCH CC=G2 NA=SKIP
 45         AR←PC, SEQ=FETCH
@@ -292,7 +293,10 @@ The fix is that **every fetch points `AR` at the word after the one it read**.
 Then a fetch is self-sufficient, and anything that needs no operand folds into
 the fetch after it:
 
-- `FETCH_G` is the fetch that also applies a group 1 operate. One cycle.
+- `FETCH_G` is the fetch that also applies a group 0 operate. One cycle. The
+  group reads and writes the register `ir[11]` names, through the same `ASRC`
+  and `RDST` paths every other instruction uses, so all that is left of its
+  special case in the write-back is the halt.
 - `FETCH_S` is the fetch that also resolves a group 2 skip. It reads the next
   word speculatively and, when the condition turns out to hold, suppresses the
   `IR` load — the same mechanism the interrupt check already uses. Not taken

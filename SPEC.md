@@ -103,10 +103,10 @@ biased pointers rely on the wrap (§9).
 | `0111` | `IOR` | `IORX` | reg ← reg ∨ M |
 | `1000` | `CAL` | | push {L, PC}; PC ← EA |
 | `1001` | `JMP` | | PC ← EA |
-| `1010` | `ISZ` | | M ← M + 1; skip if zero |
-| `1011` | `DSZ` | | M ← M − 1; skip if zero |
-| `1100` | reserved | | |
-| `1101` | reserved | | |
+| `1010` | `INC` `ISZ` `DEC` `DSZ` | | M ← M ± 1, skipping on zero or not; direct only |
+| `1011` | — | | free |
+| `1100` | — | | free |
+| `1101` | reserved | | an arithmetic element, if one is fitted |
 | `1110` | `IOT` | | |
 | `1111` | `OPR` | | |
 
@@ -128,43 +128,83 @@ common "loop while equal" shape costs an extra jump:
 
 Bits 13:12 select the group.
 
-### Group 0 — accumulator and link
+### Group 0 — a register, the link, and halt
+
+```
+17..14  13..12  11   10..0
+ 1111     00     r   microoperations
+```
+
+`r` is the same register selector, in the same bit, as in opcodes 0–7: `r=0`
+names `AC`, `r=1` names `IX`. One wire drives the register mux for the whole
+instruction set.
 
 | Bit | Mnemonic | Effect |
 |---|---|---|
-| 11 | `CLA` | `AC` ← 0 |
-| 10 | `CLL` | `L` ← 0 |
-| 9 | `CMA` | `AC` ← ¬`AC` |
-| 8 | `CML` | `L` ← ¬`L` |
-| 7 | `RLA` | rotate {`L`,`AC`} left one |
-| 6 | `RRA` | rotate {`L`,`AC`} right one |
-| 5 | `SHA` | `AC` ← `AC` << 1, zero fill |
-| 4 | `SRA` | `AC` ← `AC` >> 1, sign extend |
-| 3 | `IAC` | `AC` ← `AC` + 1 |
-| 2 | `IXC` | `IX` ← `IX` + 1 |
+| 10 | `CLA` | `R` ← 0 |
+| 9 | `CLL` | `L` ← 0 |
+| 8 | `CMA` | `R` ← ¬`R` |
+| 7 | `CML` | `L` ← ¬`L` |
+| 6 | `RAL` | rotate {`L`,`R`} left one |
+| 5 | `RAR` | rotate {`L`,`R`} right one |
+| 4 | `SHA` | `R` ← `R` << 1, zero fill |
+| 3 | `SRA` | `R` ← `R` >> 1, sign extend |
+| 2 | `IAC` | `R` ← `R` + 1 |
 | 1 | free | |
 | 0 | `HLT` | halt |
+
+`R` is whichever register `r` named. `CLL`, `CML` and `HLT` have no register
+and ignore `r`.
+
+Each operation that names a register has a second mnemonic for `r=1`, formed by
+turning the `A` into an `X`:
+
+| `r=0` | `r=1` |
+|---|---|
+| `CLA` | `CLX` |
+| `CMA` | `CMX` |
+| `RAL` | `RXL` |
+| `RAR` | `RXR` |
+| `SHA` | `SHX` |
+| `SRA` | `SRX` |
+| `IAC` | `INX` |
+
+`IAC` is the one that does not fall out of the rule cleanly — the `A` is in the
+middle — so it gets `INX`, which reads as what it does. `IXC` is accepted as an
+alias for it, since that was the spelling before, and `CIX` and `ONEX` name the
+combinations `CMX INX` and `CLX INX`.
+
+There is no separate increment opcode any more. `IXC` used to be bit 2, beside
+`IAC`, and once a bit says which register an operation works on, "increment
+`IX`" is `IAC` with that bit set — the opcode bought nothing.
+
+The measurement that used to argue for two increment opcodes — 800 of 824
+explicit increments in the console driver target `IX` — now argues for the
+register bit instead, and gets the same result for one bit rather than one
+opcode. What it buys beyond the increment is everything else: clearing `IX`,
+negating it, shifting it, none of which had an encoding before.
 
 Execution order when bits are combined: clear, then complement, then
 increment, then shift or rotate, then halt. Placing the increment before the
 shift makes `CIA` = `CMA` + `IAC` a two's complement negate, and
-`CLA IAC RLA` a way to build small constants without touching memory.
+`CLA IAC RAL` a way to build small constants without touching memory. Because
+one register is selected for the whole word, a combination cannot touch `AC`
+and `IX` together — which the old `ONEX`, `CLA` plus `IXC`, accidentally did:
+it cleared `AC` and incremented `IX`, and the name means neither. It is now
+`CLA IAC` with `r=1`, which is `IX` ← 1.
 
 The assembler also emits the useful combinations as single mnemonics: `CIA`
-(`CMA IAC`, two's complement negate), `GLK` (`CLA RLA`, the sign or link bit as
-a 0/1 word), `LSR` and `LSL` (`CLL RRA` and `CLL RLA`, logical shifts that put
+(`CMA IAC`, two's complement negate), `GLK` (`CLA RAL`, the sign or link bit as
+a 0/1 word), `LSR` and `LSL` (`CLL RAR` and `CLL RAL`, logical shifts that put
 the lost bit in `L`), `CLC`, `STL`, `CLAL`, `ONEA`, `ONEX`.
 
-`IAC` and `IXC` are `A + 0 + cin=1`, the same ALU path as `ISZ`, so they cost
-nothing in the datapath beyond the decode. Like `SHA` and `SRA` they **do not
-write `L`**, which keeps them composable with a comparison in flight; if the
-carry is wanted, use `TAD` against a constant.
-
-Both are needed, not just `IAC`: measured on the console driver, 800 of 824
-explicit increments target `IX`, not `AC`.
+`IAC` is `A + 0 + cin=1`, the same ALU path as `ISZ`, so it costs nothing in the
+datapath beyond the decode. Like `SHA` and `SRA` it **does not write `L`**,
+which keeps it composable with a comparison in flight; if the carry is wanted,
+use `TAD` against a constant.
 
 **`SHA` and `SRA` leave `L` untouched.** They are pure arithmetic and compose
-freely with a comparison in flight. `RLA` and `RRA` are the only path for a
+freely with a comparison in flight. `RAL` and `RAR` are the only path for a
 bit to enter or leave `L`, which makes them the tool for multiple precision and
 for testing the sign bit.
 
@@ -200,20 +240,47 @@ processor's other state.
 ### Group 2 — stack
 
 ```
-13..12  11   10..9    8..4    3     2     1     0
-  10     D   I field  ----   AC    IX   LPC    SP
+13..12  11   10..9    8..5    4    3     2    1    0
+  10     D   I field  ----    L   AC    IX   PC   SP
 ```
 
-`D = 0` is push, `D = 1` is pop. Bits 3..0 are a register mask, one bit per
+`D = 0` is push, `D = 1` is pop. Bits 4..0 are a register mask, one bit per
 architectural register.
 
 `I field`: `00` leave `I` alone, `01` clear it, `10` set it, `11` reserved.
 The field is honoured even with an empty mask, so `EI` and `DI` cost no extra
 encoding.
 
-`LPC` is the pair {`L`, `PC`}: `L` in bit 17, `PC` in bits 16..0, filling a
-word exactly. `SP` is stored zero extended and truncated to 12 bits on the way
-back.
+`PC` is pushed alone and `L` is pushed alone, each in a word of its own. They
+used to travel as one word, `L` in bit 17 and `PC` in bits 16..0, which filled
+it exactly — and that is the reason the pair kept turning up as a constraint
+whenever anything else wanted a bit. `L` and `SP` are stored zero extended;
+`SP` is truncated to 12 bits on the way back.
+
+What follows from separating them: **`CAL` does not preserve `L`.** A callee
+that dirties it and means to give it back says `PSH L` on the way in and
+`POP L` on the way out, and one that means to report something leaves it set,
+which makes `L` a serviceable boolean return. `asm/return_link.s` demonstrates
+both, and the skip return that bumps the saved `PC`.
+
+An **interrupt** is no exception. Entry pushes `PC` and nothing else, and
+`RTI` pops `PC` and nothing else. Entry does not touch `L`, so the handler's
+first instruction still sees the interrupted program's link — it goes in the
+same mask as `AC` and `IX`, which the handler was pushing anyway, so saving it
+costs a bit in an existing word rather than a word and a cycle on every
+interrupt:
+
+```
+KBDISR: PSH     AC , IX , L
+        ...
+        POP     AC , IX , L
+        RTI
+```
+
+Saving `L` in hardware was the first shape this took, on the reasoning that an
+interrupt is involuntary and a handler cannot save what is lost. The second
+half is false: entry writes `PC`, clears `I` and loads the vector, and leaves
+`L` alone.
 
 **Order.** Push walks the mask from bit 0 up to bit 3; pop walks it from bit 3
 down to bit 0. The invariant that follows is the reason for the asymmetry:
@@ -222,7 +289,7 @@ down to bit 0. The invariant that follows is the reason for the asymmetry:
 PSH m ; POP m  ≡  NOP     for every mask m, SP included
 ```
 
-`run.py` checks this for all sixteen masks. Because `SP` is at the low end,
+`run.py` checks this for all thirty-two masks. Because `SP` is at the low end,
 `POP AC|SP` restores `SP` only after `AC` has been read.
 
 On `POP SP` the popped value wins over the increment.
@@ -240,9 +307,55 @@ Useful aliases: `RET` = `POP LPC`, `RTI` = `POP LPC` with `I field = 10`.
 
 ### Group 3
 
-Reserved.
+Reserved, and undefined.  An arithmetic element does **not** go here: the
+PDP-9's own Type 177 is opcode 13, `13 << 14` being `0640000`, its base word.
 
 ---
+
+## 4a. Opcode 10 — increment or decrement a cell
+
+```
+17..14  13    12     11..0
+ 1010   DIR   SKIP   addr(12)
+```
+
+`DIR` is 0 to increment and 1 to decrement; `SKIP` skips the next word when the
+result comes out zero. `INC` `ISZ` `DEC` `DSZ` are the four spellings.
+
+**Direct only.** This was two opcodes with four addressing modes each, and of
+the 54 sites in this repo all 54 were direct — every executed one landed in the
+zero page, which is all a 12-bit field can reach — and 41 threw the skip away
+with a `NOP`. So the mode bits say what to do, one opcode does the work, and 11
+is free.
+
+The plain word is `INC`, since four uses in five wanted the increment without
+the skip. Which means an `ISZ` **assembled before this reads as `INC`**: the
+encoding changed, not only the spelling.
+
+`INC` and `DEC` are a cycle shorter for having no branch to resolve; the
+microcode gives them a sequence of their own, chosen by the map, because `CC`
+has all four of its encodings spent and there was no room for *zero and bit 12*.
+
+## 4b. Opcode 13 — extended arithmetic element
+
+Reserved for an `MQ` register and the multiply, divide, normalise and long
+shifts that come with it, at the opcode the Type 177 used, so its encodings drop
+in unchanged. **Undefined without an element**, and a program must not execute
+it. One word every machine decodes:
+
+| | | |
+|---|---|---|
+| `SKEAE` | step op `2`, which the Type 177 leaves free | skip when an element is fitted |
+
+```
+        SKEAE
+        JMP     SLOW            ; no element: the long way round
+```
+
+The microword is the reason an element would be a separate block rather than
+part of the core: `RDST` has all eight encodings spent, so `MQ` cannot be named
+as a destination, and `ALU` has all sixteen, so there is no function left for a
+multiply step.
 
 ## 5. Stack
 
@@ -429,7 +542,7 @@ asserted only when popping `LPC`. Without the separation, `JMP (PTR)` would
 load bit 17 of a data word into `L` and silently destroy a comparison in
 flight.
 
-The `L` write enable is a function of `CLL | CML | RLA | RRA | TAD | TAS`, not
+The `L` write enable is a function of `CLL | CML | RAL | RAR | TAD | TAS`, not
 of group 0 as a whole, because `SHA` and `SRA` do not write it.
 
 `PC + 1` is internal, driven by a `pc_inc` signal shared with the skip logic.

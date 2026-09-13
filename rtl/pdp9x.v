@@ -28,7 +28,7 @@ module pdp9x (
     reg [16:0] pc, ar;
     reg [17:0] ir;
     reg        l, ien, hlt;
-    reg  [3:0] msk;
+    reg  [4:0] msk;
     reg  [4:0] pgl;
     reg  [6:0] upc;
     reg  [7:0] imask;
@@ -111,8 +111,9 @@ module pdp9x (
                 4'd3:    aluop = `ALU_XOR;
                 4'd5:    aluop = `ALU_PASSB;
                 4'd7:    aluop = `ALU_OR;
-                4'd10:   aluop = `ALU_ADD1;
-                4'd11:   aluop = `ALU_DECB;
+                // opcode 10 carries its direction in bit 13, since it has no
+                // addressing modes left to spend the bit on
+                4'd10:   aluop = ir[13] ? `ALU_DECB : `ALU_ADD1;
                 default: aluop = `ALU_PASSB;
             endcase
         end else aluop = `F_ALU;
@@ -125,25 +126,27 @@ module pdp9x (
 
     reg [17:0] r;
     reg        lout;
-    // group 1 is dedicated logic, applied to AC, L and IX at once
+    // Group 0 is dedicated logic, but it works on one register: bus A already
+    // carries AC or IX according to ir[11], and the result goes back through
+    // the same mux, so nothing here knows which register it is holding.
     reg [17:0] g1ac;
     reg        g1l;
     reg        g1t;
     always @* begin
         g1ac = busa;
         g1l  = l;
-        if (ir[11]) g1ac = 18'b0;                       // CLA
-        if (ir[10]) g1l  = 1'b0;                        // CLL
-        if (ir[9])  g1ac = ~g1ac;                       // CMA
-        if (ir[8])  g1l  = ~g1l;                        // CML
-        if (ir[3])  g1ac = g1ac + 18'd1;                // IAC
+        if (ir[10]) g1ac = 18'b0;                       // CLA
+        if (ir[9])  g1l  = 1'b0;                        // CLL
+        if (ir[8])  g1ac = ~g1ac;                       // CMA
+        if (ir[7])  g1l  = ~g1l;                        // CML
+        if (ir[2])  g1ac = g1ac + 18'd1;                // IAC
         // Both rotates need the bit that leaves kept aside: assigning the link
         // first makes the shift bring in the bit it just took, and taking it
         // from bus A ignores whatever CLA, CMA or IAC did above.
-        if (ir[7])  begin g1t = g1ac[17]; g1ac = {g1ac[16:0], g1l}; g1l = g1t; end
-        if (ir[6])  begin g1t = g1ac[0];  g1ac = {g1l, g1ac[17:1]}; g1l = g1t; end
-        if (ir[5])  g1ac = {g1ac[16:0], 1'b0};          // SHA
-        if (ir[4])  g1ac = {g1ac[17], g1ac[17:1]};      // SRA
+        if (ir[6])  begin g1t = g1ac[17]; g1ac = {g1ac[16:0], g1l}; g1l = g1t; end
+        if (ir[5])  begin g1t = g1ac[0];  g1ac = {g1l, g1ac[17:1]}; g1l = g1t; end
+        if (ir[4])  g1ac = {g1ac[16:0], 1'b0};          // SHA
+        if (ir[3])  g1ac = {g1ac[17], g1ac[17:1]};      // SRA
     end
 
     always @* begin
@@ -172,7 +175,8 @@ module pdp9x (
     reg [17:0] donext;
     always @* case (`F_DOSRC)
         `DOSRC_FROMIR: donext = irx ? ix : ac;
-        `DOSRC_LPC:    donext = {l, pc};
+        `DOSRC_PC:     donext = pc;
+            `DOSRC_L:      donext = {17'b0, l};
         `DOSRC_ALU:    donext = r;
         `DOSRC_AC:     donext = ac;
         `DOSRC_IX:     donext = ix;
@@ -245,28 +249,30 @@ module pdp9x (
     // when the dispatch comes from a fetch.
     // Both the mask and the direction come from the word just read, not from
     // the instruction still in IR: at a fetch, IR is a whole instruction behind.
-    wire [3:0]  mcur  = load_ir ? bd[3:0] : msk;
+    wire [4:0]  mcur  = load_ir ? bd[4:0] : msk;   // L joined the mask at bit 4
     wire        pushc = load_ir ? ~bd[11] : ~ir[11];
     reg  [6:0] mask_entry;
-    reg  [3:0] mask_left;
+    reg  [4:0] mask_left;
     always @* begin
-        if (mcur == 4'b0) begin mask_entry = `L_FETCH_I; mask_left = 4'b0; end
+        if (mcur == 5'b0) begin mask_entry = `L_FETCH_I; mask_left = 5'b0; end
         else if (pushc) begin                         // push takes the lowest
-            if (mcur[0])      begin mask_entry = `L_PSH_SP;  mask_left = mcur & 4'b1110; end
-            else if (mcur[1]) begin mask_entry = `L_PSH_LPC; mask_left = mcur & 4'b1101; end
-            else if (mcur[2]) begin mask_entry = `L_PSH_IX;  mask_left = mcur & 4'b1011; end
-            else              begin mask_entry = `L_PSH_AC;  mask_left = mcur & 4'b0111; end
+            if (mcur[0])      begin mask_entry = `L_PSH_SP; mask_left = mcur & 5'b11110; end
+            else if (mcur[1]) begin mask_entry = `L_PSH_PC; mask_left = mcur & 5'b11101; end
+            else if (mcur[2]) begin mask_entry = `L_PSH_IX; mask_left = mcur & 5'b11011; end
+            else if (mcur[3]) begin mask_entry = `L_PSH_AC; mask_left = mcur & 5'b10111; end
+            else              begin mask_entry = `L_PSH_L;  mask_left = mcur & 5'b01111; end
         end else begin                                // pop takes the highest
-            if (mcur[3])      begin mask_entry = `L_POP_AC;  mask_left = mcur & 4'b0111; end
-            else if (mcur[2]) begin mask_entry = `L_POP_IX;  mask_left = mcur & 4'b1011; end
-            else if (mcur[1]) begin mask_entry = `L_POP_LPC; mask_left = mcur & 4'b1101; end
-            else              begin mask_entry = `L_POP_SP;  mask_left = mcur & 4'b1110; end
+            if (mcur[4])      begin mask_entry = `L_POP_L;  mask_left = mcur & 5'b01111; end
+            else if (mcur[3]) begin mask_entry = `L_POP_AC; mask_left = mcur & 5'b10111; end
+            else if (mcur[2]) begin mask_entry = `L_POP_IX; mask_left = mcur & 5'b11011; end
+            else if (mcur[1]) begin mask_entry = `L_POP_PC; mask_left = mcur & 5'b11101; end
+            else              begin mask_entry = `L_POP_SP; mask_left = mcur & 5'b11110; end
         end
     end
 
     // ---------------- the sequencer ----------------
     reg [6:0] upcnext;
-    reg [3:0] msknext;
+    reg [4:0] msknext;
     always @* begin
         // The mask a fetch has just read is the one the dispatch works on, and
         // the bit it takes must stay taken: loading the field afterwards would
@@ -299,7 +305,7 @@ module pdp9x (
     always @(posedge clk) begin
         if (rst) begin
             upc <= `L_FETCH; ien <= 0; sp <= 12'b0; hlt <= 0; waiting <= 0;
-            imask <= 8'hFF; msk <= 4'b0; pgl <= 5'b0;
+            imask <= 8'hFF; msk <= 5'b0; pgl <= 5'b0;
             ac <= 18'b0; ix <= 18'b0; t <= 18'b0; di <= 18'b0;
             dobuf <= 18'b0; l <= 1'b0; ir <= 18'b0;
             pc <= mem[0][16:0]; ar <= mem[0][16:0];
@@ -325,14 +331,14 @@ module pdp9x (
                 default: ;
             endcase
 
-            if (`F_ALU == `ALU_G1) begin
-                ac <= g1ac;
-                l  <= g1l;
-                if (ir[2]) ix <= ix + 18'd1;     // IXC, beside the AC path
-                if (ir[0]) hlt <= 1'b1;          // HLT
-            end else begin
+            // All that is left of the group's special case is the halt: the
+            // register write goes through RDST and the link through LCTL, like
+            // every other instruction.
+            if (`F_ALU == `ALU_G1 && ir[0]) hlt <= 1'b1;
+            begin
                 if (`F_LCTL == `LCTL_FROMALU) l <= lout;
                 if (`F_LCTL == `LCTL_FROMDI)  l <= di[17];
+                if (`F_LCTL == `LCTL_FROMDI0) l <= di[0];
             end
 
             if (`F_SPUP) sp <= sp + 12'd1;

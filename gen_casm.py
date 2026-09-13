@@ -4,21 +4,51 @@
 MEM = [("TAD", "TADX", 0), ("TAS", "TASX", 1), ("AND", "ANDX", 2),
        ("XOR", "XORX", 3), ("DAC", "DIX", 4), ("LAC", "LIX", 5),
        ("SAD", "SXD", 6), ("IOR", "IORX", 7)]
-JMPC = [("CAL", 8), ("JMP", 9), ("ISZ", 10), ("DSZ", 11)]
+JMPC = [("CAL", 8), ("JMP", 9)]
+
+# Read-modify-write on a cell, opcode 10.  ISZ and DSZ used to be two opcodes
+# with four addressing modes each, and of the 54 sites in this repo all 54 were
+# direct and 41 threw the skip away with a NOP after it.  So they are one opcode
+# with direct addressing only, and the two bits that used to select a mode now
+# say what to do: bit 13 the direction, bit 12 whether to skip on zero.
+#
+# The plain word -- both bits clear -- is the increment that does not skip,
+# because that is what four uses in five wanted.  Which does mean an ISZ
+# assembled before this reads as INC now: the encoding changed, not the spelling.
+RMW = [("INC", 0, 0), ("ISZ", 0, 1), ("DEC", 1, 0), ("DSZ", 1, 1)]
 
 MODES = [("{{ a }}", "( a : Ints )", 0, 0),
          ("{{ a , x }}", "( a : Ints, x : XReg )", 0, 1),
          ("{{ ( a ) }}", "( a : Ints )", 1, 0),
          ("{{ ( a ) , x }}", "( a : Ints, x : XReg )", 1, 1)]
 
-G1 = [("CLA", 11), ("CLL", 10), ("CMA", 9), ("CML", 8),
-      ("RLA", 7), ("RRA", 6), ("SHA", 5), ("SRA", 4),
-      ("IAC", 3), ("IXC", 2), ("HLT", 0)]
-G1_COMBO = [("NOP", []), ("CLC", ["CLA", "CMA"]), ("STL", ["CLL", "CML"]),
-            ("CLAL", ["CLA", "CLL"]), ("CIA", ["CMA", "IAC"]),
-            ("LSR", ["CLL", "RRA"]), ("LSL", ["CLL", "RLA"]),
-            ("GLK", ["CLA", "RLA"]),
-            ("ONEA", ["CLA", "IAC"]), ("ONEX", ["CLA", "IXC"])]
+# Operate group 0.  Bit 11 is r, the same register selector and the same bit
+# position as in opcodes 0-7, so one wire drives the register mux for the whole
+# instruction set.  With r set, every operation that names a register names IX
+# instead of AC; CLL, CML and HLT have no register and ignore it.
+#
+# There is no IXC.  It was a second increment opcode beside IAC, and once a bit
+# says which register an operation works on, "increment IX" is IAC with that bit
+# set.  The mnemonic stays as an alias, because 83 lines say IXC and none of
+# them care how it is encoded.
+RBIT = 11
+# name, bit, and the name of the same operation naming IX instead -- the A
+# becomes an X, which is also how IAC's own spelling of it, IXC, was formed.
+# IAC gets INX as well, because INX reads as what it does and IXC does not.
+G0 = [("CLA", 10, "CLX"), ("CLL", 9, None), ("CMA", 8, "CMX"), ("CML", 7, None),
+      ("RAL", 6, "RXL"), ("RAR", 5, "RXR"), ("SHA", 4, "SHX"), ("SRA", 3, "SRX"),
+      ("IAC", 2, "INX"), ("HLT", 0, None)]
+# name -> the operations it combines, and which register they name
+G0_COMBO = [("NOP", [], 0), ("CLC", ["CLA", "CMA"], 0), ("STL", ["CLL", "CML"], 0),
+            ("CLAL", ["CLA", "CLL"], 0), ("CIA", ["CMA", "IAC"], 0),
+            ("LSR", ["CLL", "RAR"], 0), ("LSL", ["CLL", "RAL"], 0),
+            ("GLK", ["CLA", "RAL"], 0),
+            ("ONEA", ["CLA", "IAC"], 0),
+            # and the same again on IX.  ONEX used to be CLA plus IXC, which
+            # cleared AC and incremented IX -- not what the name says; now that
+            # both halves name one register it means IX <- 1.
+            ("IXC", ["IAC"], 1),        # kept: 83 lines were written with it
+            ("ONEX", ["CLA", "IAC"], 1), ("CIX", ["CMA", "IAC"], 1)]
 # The skip group, with the conditions the 18-bit family had: minus, zero and
 # link, OR'd together, with one bit inverting the result.  Skip-on-interrupts-
 # enabled was ours and DEC had no such thing; it belongs with the processor's
@@ -51,12 +81,15 @@ w(".set XReg {")
 w("    X;")
 w("}")
 w("")
-w("// bit position of each register inside the G3 stack mask")
+w("// bit position of each register inside the G3 stack mask.  L sits above AC")
+w("// rather than beside PC: it used to ride in bit 17 of the pushed PC, which")
+w("// filled that word exactly, and it is a register of its own now.")
 w(".set SReg {")
 w("    SP;")
-w("    LPC;")
+w("    PC;")
 w("    IX;")
 w("    AC;")
+w("    L;")
 w("}")
 w("")
 
@@ -98,6 +131,14 @@ for mn_ac, mn_ix, op in MEM:
             w("    .out [ .expr MR(%d, %d, %d, %d, a) ];" % (op, ind, idx, r))
             w("}")
             w("")
+
+w("// ---- opcode 10: increment or decrement a cell, with or without the skip ----")
+for mn, direction, skip in RMW:
+    w(".opcode %s {{ a }}" % mn)
+    w(".with ( a : Ints ) -> {")
+    w("    .out [ .expr JC(10, %d, %d, a) ];" % (direction, skip))
+    w("}")
+    w("")
 
 for mn, op in JMPC:
     for pat, args, ind, idx in MODES:
@@ -154,18 +195,44 @@ for mn, val in (
     w("}")
     w("")
 
-w("// ---- OPR group 1: AC / L ----")
+# Opcode 13 is the arithmetic element's class, which is where the PDP-9's own
+# optional Type 177 put it: 13 << 14 is 0640000, its base word, so the real
+# encodings drop in unchanged.  The element is optional, so the class is
+# undefined without one and a program must not execute it.  The exception is
+# SKEAE, which every machine decodes: it skips when an element is fitted and
+# does not when it is not, so a routine asks before it commits.
+#
+#     SKEAE
+#     JMP     slow            ; no element: the long way round
+#
+# Its step-operation field is 2, the one value the Type 177 leaves free.
+EAE = 13 << 14
+w("// ---- opcode 13: extended arithmetic element ----")
+w(".opcode SKEAE {{ }}")
+w(".with ( ) -> {")
+w("    .out [ 0x%X ];" % (EAE | (2 << 6)))
+w("}")
+w("")
+
+w("// ---- OPR group 0: a register, the link, and halt ----")
 OPRG1 = 0x3C000
-for mn, bit in G1:
+BIT = {n: b for n, b, _ in G0}
+for mn, bit, xname in G0:
     w(".opcode %s {{ }}" % mn)
     w(".with ( ) -> {")
     w("    .out [ 0x%X ];" % (OPRG1 | (1 << bit)))
     w("}")
     w("")
-for mn, parts in G1_COMBO:
-    v = OPRG1
+    if xname:                   # the same operation naming IX
+        w(".opcode %s {{ }}" % xname)
+        w(".with ( ) -> {")
+        w("    .out [ 0x%X ];" % (OPRG1 | (1 << RBIT) | (1 << bit)))
+        w("}")
+        w("")
+for mn, parts, r in G0_COMBO:
+    v = OPRG1 | (r << RBIT)
     for p in parts:
-        v |= 1 << dict(G1)[p]
+        v |= 1 << BIT[p]
     w(".opcode %s {{ }}" % mn)
     w(".with ( ) -> {")
     w("    .out [ 0x%X ];" % v)
@@ -189,7 +256,7 @@ w("    .return 0x3E000 + ( d << 11 ) + ( ifield << 9 ) + mask;")
 w("}")
 w("")
 for mn, d in (("PSH", 0), ("POP", 1)):
-    for n in range(1, 5):
+    for n in range(1, 6):
         regs = ["r%d" % i for i in range(n)]
         pat = " , ".join(regs)
         args = ", ".join("%s : SReg" % r for r in regs)
@@ -199,6 +266,10 @@ for mn, d in (("PSH", 0), ("POP", 1)):
         w("    .out [ .expr G3(%d, 0, %s) ];" % (d, mask))
         w("}")
         w("")
+# RET and RTI both pop PC alone; RTI also re-enables interrupts.  L is not
+# theirs to restore: entry does not touch it, so a handler saves it in the same
+# mask as AC and IX, and a subroutine that wants the caller's L back does the
+# same.  Which keeps both of these as simple as they were.
 for mn, val in (("RET", OPRG3 | (1 << 11) | (1 << 1)),
                 ("RTI", OPRG3 | (1 << 11) | (2 << 9) | (1 << 1)),
                 ("EI", OPRG3 | (2 << 9)),

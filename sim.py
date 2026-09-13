@@ -6,10 +6,12 @@ MEMSZ = 1 << 17
 
 OP_TAD, OP_TAS, OP_AND, OP_XOR = 0, 1, 2, 3
 OP_DAC, OP_LAC, OP_SAD, OP_IOR = 4, 5, 6, 7
-OP_CAL, OP_JMP, OP_ISZ, OP_DSZ = 8, 9, 10, 11
+OP_CAL, OP_JMP, OP_RMW = 8, 9, 10        # 11 is free
 OP_IO, OP_OPR = 14, 15
 
 G1, G2, G3 = 0, 1, 2
+OP_OPR = 15
+SKEAE = (13 << 14) | (2 << 6)   # opcode 13, step op 2: skip when an element is fitted
 
 STACK_PAGE = 1 << 12  # stack lives in page 1: 0x1000..0x1FFF
 SP_MASK = 0xFFF       # SP is 12 bits; the 6 high address bits are 000001
@@ -92,8 +94,12 @@ class CPU:
         self.sp = (self.sp + 1) & SP_MASK
         return v
 
-    def push_lpc(self, pc):
-        self.push(((self.l & 1) << 17) | (pc & A))
+    def push_pc(self, pc):
+        """PC alone.  L used to ride in bit 17 of this word, which filled it
+        exactly and left nothing over -- the reason that pair kept coming up as
+        a constraint.  It is a register of its own now, with its own bit in the
+        stack mask."""
+        self.push(pc & A)
 
     # ---- interrupt entry -------------------------------------------
     def pending(self):
@@ -109,7 +115,12 @@ class CPU:
             return False
         for n in range(1, 8):        # device n drives vector entry n
             if self.req[n] and (self.imask >> n) & 1:
-                self.push_lpc(self.pc)
+                # Entry pushes PC and nothing else.  It does not touch L, so
+                # the handler's first instruction still sees the interrupted
+                # program's link and can save it in the same mask as AC and IX
+                # -- which costs a bit in a push it was making anyway, where
+                # saving L in hardware cost every interrupt a word and a cycle.
+                self.push_pc(self.pc)
                 self.i = 0
                 self.pc = self.rd(n) & A
                 self.cycles += self.BRANCH_CYCLES
@@ -130,21 +141,33 @@ class CPU:
             r = (w >> 11) & 1
             addr = w & 0o3777
             self.mem_ref(op, r, self.ea(ind, idx, addr))
-        elif op <= OP_DSZ:
+        elif op <= OP_JMP:
             ind = (w >> 13) & 1
             idx = (w >> 12) & 1
             addr = w & 0o7777
-            if op <= OP_JMP and not ind and not idx:
+            if not ind and not idx:
                 ea = (ipc & 0x1F000) | addr   # PC-page, page of THIS instruction
             else:
                 ea = self.ea(ind, idx, addr)
-            if op <= OP_JMP:              # CAL and JMP always reload PC
-                self.cycles += self.BRANCH_CYCLES
+            self.cycles += self.BRANCH_CYCLES  # CAL and JMP always reload PC
             self.jump_class(op, ea)
+        elif op == OP_RMW:
+            # Direct only, so the two bits that select a mode elsewhere say what
+            # to do here: 13 the direction, 12 whether to skip on zero.
+            self.rmw(w & 0o7777, (w >> 13) & 1, (w >> 12) & 1)
         elif op == OP_IO:
             self.io(w & 0o37777)
-        else:
+        elif op == OP_OPR:
             self.opr(w)
+        else:
+            # Opcodes 12 and 13 are neither memory reference nor operate, and
+            # they used to fall into opr() -- which reads bits 13:12 as a group
+            # selector, so an opcode 13 word was executed as an operate: SKEAE
+            # complemented the link.  13 is the arithmetic element's class,
+            # where the PDP-9's Type 177 put it, undefined without one; 12 is
+            # free.  SKEAE is the word every machine decodes, and without an
+            # element it does not skip.
+            pass
 
     def skip(self):
         self.pc = (self.pc + 1) & A
@@ -199,20 +222,16 @@ class CPU:
     # ---- opcodes 8..11 ---------------------------------------------
     def jump_class(self, op, ea):
         if op == OP_CAL:
-            self.push_lpc(self.pc)
+            self.push_pc(self.pc)
             self.pc = ea
         elif op == OP_JMP:
             self.pc = ea
-        elif op == OP_ISZ:
-            v = (self.rd(ea) + 1) & W
-            self.wr(ea, v)
-            if v == 0:
-                self.skip()
-        elif op == OP_DSZ:
-            v = (self.rd(ea) - 1) & W
-            self.wr(ea, v)
-            if v == 0:
-                self.skip()
+
+    def rmw(self, ea, down, skip):
+        v = (self.rd(ea) - 1 if down else self.rd(ea) + 1) & W
+        self.wr(ea, v)
+        if skip and v == 0:
+            self.skip()
 
     # ---- IO ---------------------------------------------------------
     #Device 0 is the processor itself: its only register is the interrupt mask
@@ -275,30 +294,40 @@ class CPU:
             self.opr_g3(w)
 
     def opr_g1(self, w):
-        if (w >> 11) & 1:            # CLA
-            self.ac = 0
-        if (w >> 10) & 1:            # CLL
+        """Operate group 0.  Bit 11 is r, the same register selector and the
+        same bit as in opcodes 0-7, so every operation that names a register
+        names IX when it is set.  The link and the halt have no register.
+
+        Order is fixed by the specification: clear, complement, increment, then
+        shift or rotate, then halt."""
+        ix = (w >> 11) & 1
+        r = self.ix if ix else self.ac
+        if (w >> 10) & 1:            # CLA
+            r = 0
+        if (w >> 9) & 1:             # CLL
             self.l = 0
-        if (w >> 9) & 1:             # CMA
-            self.ac ^= W
-        if (w >> 8) & 1:             # CML
+        if (w >> 8) & 1:             # CMA
+            r ^= W
+        if (w >> 7) & 1:             # CML
             self.l ^= 1
-        if (w >> 3) & 1:             # IAC  AC + 1; L untouched
-            self.ac = (self.ac + 1) & W
-        if (w >> 2) & 1:             # IXC  IX + 1; L untouched
-            self.ix = (self.ix + 1) & W
-        if (w >> 7) & 1:             # RLA  rotate {L,AC} left
-            n = ((self.ac << 1) | self.l) & W
-            self.l = (self.ac >> 17) & 1
-            self.ac = n
-        if (w >> 6) & 1:             # RRA  rotate {L,AC} right
-            n = ((self.l << 17) | (self.ac >> 1)) & W
-            self.l = self.ac & 1
-            self.ac = n
-        if (w >> 5) & 1:             # SHA  shift left; L untouched
-            self.ac = (self.ac << 1) & W
-        if (w >> 4) & 1:             # SRA  shift right arithmetic; L untouched
-            self.ac = ((self.ac >> 1) | (self.ac & 0o400000)) & W
+        if (w >> 2) & 1:             # IAC  r + 1; L untouched
+            r = (r + 1) & W
+        if (w >> 6) & 1:             # RAL  rotate {L,r} left
+            n = ((r << 1) | self.l) & W
+            self.l = (r >> 17) & 1
+            r = n
+        if (w >> 5) & 1:             # RAR  rotate {L,r} right
+            n = ((self.l << 17) | (r >> 1)) & W
+            self.l = r & 1
+            r = n
+        if (w >> 4) & 1:             # SHA  shift left; L untouched
+            r = (r << 1) & W
+        if (w >> 3) & 1:             # SRA  shift right arithmetic; L untouched
+            r = ((r >> 1) | (r & 0o400000)) & W
+        if ix:
+            self.ix = r
+        else:
+            self.ac = r
         if w & 1:                    # HLT
             raise Halt()
 
@@ -320,17 +349,18 @@ class CPU:
     def opr_g3(self, w):
         d = (w >> 11) & 1
         ifield = (w >> 9) & 3
-        mask = w & 0xF
-        if d == 0:                   # PUSH, bit0 -> bit3
+        mask = w & 0x1F
+        if d == 0:                   # PUSH, bit0 -> bit4
             sp0 = self.sp
             for b, get in ((0, lambda: sp0),
-                           (1, lambda: ((self.l & 1) << 17) | (self.pc & A)),
+                           (1, lambda: self.pc & A),
                            (2, lambda: self.ix),
-                           (3, lambda: self.ac)):
+                           (3, lambda: self.ac),
+                           (4, lambda: self.l & 1)):
                 if (mask >> b) & 1:
                     self.push(get())
-        else:                        # POP, bit3 -> bit0
-            for b in (3, 2, 1, 0):
+        else:                        # POP, bit4 -> bit0
+            for b in (4, 3, 2, 1, 0):
                 if not ((mask >> b) & 1):
                     continue
                 # Three cycles, not two: the address, the read, and the
@@ -338,14 +368,14 @@ class CPU:
                 # edge, so it can only leave for a register the cycle after,
                 # and the stack address cycle has nothing to overlap with.
                 self.cycles += self.BRANCH_CYCLES
-                if b == 3:
+                if b == 4:
+                    self.l = self.pop() & 1
+                elif b == 3:
                     self.ac = self.pop()
                 elif b == 2:
                     self.ix = self.pop()
                 elif b == 1:
-                    v = self.pop()
-                    self.l = (v >> 17) & 1
-                    self.pc = v & A
+                    self.pc = self.pop() & A
                     self.cycles += self.BRANCH_CYCLES
                 else:
                     self.sp = self.rd(self.saddr()) & SP_MASK  # dest wins, no ++
@@ -353,6 +383,9 @@ class CPU:
             self.i = 0
         elif ifield == 2:
             self.i = 1
+
+    def tick(self, n=1):
+        """The bare CPU has no devices; machine.py overrides this."""
 
     # ---- run ---------------------------------------------------------
     def run(self, limit=200_000_000):
@@ -368,7 +401,14 @@ class CPU:
                     # WAIT costs cycles and no instructions.  An interrupt ends
                     # it; so does a request the mask lets through, because a
                     # program that waits with interrupts off means to resume.
+                    #
+                    # The devices are clocked here as well as from the memory
+                    # system.  A CPU that is waiting makes no memory accesses,
+                    # so a device clock driven only by those stops exactly when
+                    # something is waiting on it -- which made a WAIT on the
+                    # timer hang instead of sleeping.
                     self.cycles += 1
+                    self.tick()
                     if self.check_irq() or self.pending():
                         self.waiting = False
                     n += 1

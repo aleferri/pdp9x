@@ -46,25 +46,21 @@ TLOOP:  LIX     VECP
         LAC     (VZERO) , X     ; a
         DAC     TA
         DAC     M1
-        ISZ     VECP
-        NOP
+        INC     VECP
         LIX     VECP
         LAC     (VZERO) , X     ; b
         DAC     TB
         DAC     M2
-        ISZ     VECP
-        NOP
+        INC     VECP
         CAL     MUL
         LAC     MRES
         DAC     RES
         LIX     VECP
         LAC     (VZERO) , X     ; expected product
-        ISZ     VECP
-        NOP
+        INC     VECP
         SAD     RES             ; skip when they differ
         JMP     TMOK
-        ISZ     FAILS
-        NOP
+        INC     FAILS
 TMOK:   LAC     TA
         DAC     M1
         LAC     TB
@@ -76,20 +72,16 @@ TMOK:   LAC     TA
         DAC     RES2
         LIX     VECP
         LAC     (VZERO) , X     ; expected quotient
-        ISZ     VECP
-        NOP
+        INC     VECP
         SAD     RES
         JMP     TDOK
-        ISZ     FAILS
-        NOP
+        INC     FAILS
 TDOK:   LIX     VECP
         LAC     (VZERO) , X     ; expected remainder
-        ISZ     VECP
-        NOP
+        INC     VECP
         SAD     RES2
         JMP     TROK
-        ISZ     FAILS
-        NOP
+        INC     FAILS
 TROK:   ISZ     VECN
         JMP     TLOOP
 STOP:   HLT

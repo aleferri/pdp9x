@@ -91,9 +91,8 @@ IRQ0:   PSH     AC , IX
         HACK  
         LAC     ONE
         TAD     ONE
-        LIX     ONE
-        ISZ     TICKS
-        NOP
+        ONEX
+        INC     TICKS
         POP     AC , IX
         SKNI
         RET

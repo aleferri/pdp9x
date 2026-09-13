@@ -42,7 +42,7 @@ ILOOP:  CLA
         LIX     ZERO
         LAC     ONE
 FILL:   DAC     (FLAGP), X
-        IXC
+        INX
         SXD     SIZE1           ; skip while IX != 8191
         JMP     FEND
         JMP     FILL
@@ -91,9 +91,8 @@ IRQ0:   PSH     AC , IX
         HACK  
         LAC     ONE
         TAD     ONE
-        LIX     ONE
-        ISZ     TICKS
-        NOP
+        ONEX
+        INC     TICKS
         POP     AC , IX
         SKNI
         RET

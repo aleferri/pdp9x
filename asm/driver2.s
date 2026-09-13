@@ -91,16 +91,13 @@ PUTC:   DAC     CHR
 PCDIR:  LIX     INDX
         LAC     CHR
         DAC     (SCRP) , X
-        ISZ     INDX
-        NOP
+        INC     INDX
         RET
 PCBUF:  LIX     BUFP
         LAC     CHR
         DAC     BUF , X
-        ISZ     BUFP
-        NOP
-        DSZ     CAP
-        NOP
+        INC     BUFP
+        DEC     CAP
         RET
 
 ; ---- NEWL -----------------------------------------------------------
@@ -114,8 +111,7 @@ NEWL:   LAC     BUSY
 NLNOW:  LAC     LINE
         SAD     C15             ; skip while we are not on the last line
         JMP     NLSCR
-        ISZ     LINE
-        NOP
+        INC     LINE
         CAL     SETIDX
         RET
 NLSCR:  SCROLL
@@ -153,7 +149,7 @@ CLS:    CLA
         LIX     INDX
         LAC     SPACE
 CLS1:   DAC     (SCRP) , X
-        IXC
+        INX
         SXD     C512
         JMP     CLS2
         JMP     CLS1
@@ -171,7 +167,7 @@ DONE:   PSH     AC , IX
         LIX     INDX
         LAC     SPACE
 BLNK:   DAC     (SCRP) , X
-        IXC
+        INX
         SXD     ENDX
         JMP     BLNKD
         JMP     BLNK
@@ -188,8 +184,7 @@ BLNKD:  CLA
 CPY:    LIX     IDXT
         LAC     BUF , X
         DAC     SCR , X
-        ISZ     IDXT
-        NOP
+        INC     IDXT
         LAC     IDXT
         SAD     NPEND           ; skip while IDXT != NPEND
         JMP     CPYD
@@ -204,8 +199,7 @@ CPYD:
 FEED:   LIX     IDXT
         LAC     SCR , X
         CAL     PUTC
-        ISZ     IDXT
-        NOP
+        INC     IDXT
         LAC     IDXT
         SAD     NPEND           ; skip while IDXT != NPEND
         JMP     RPDONE

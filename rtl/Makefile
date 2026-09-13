@@ -10,17 +10,24 @@ IVFLAGS = -g2005
 
 all: run
 
+# The control store and the map ROMs come from ucode.py; the program image is
+# an assembled .bin turned into hex, which nothing used to produce -- so the
+# testbench's default program did not exist and a run could not be made at all.
+PROG ?= sieve4
+
 hex:
 	cd .. && python3 ucode.py hex
+	cd .. && python3 -c "import struct; d=open('bin/$(PROG).bin','rb').read(); \
+	  open('rtl/$(PROG).hex','w').write(''.join('%05x\n' % (struct.unpack('>I',d[i:i+4])[0] & 0x3FFFF) for i in range(0,len(d),4)))"
 
 sim.vvp: pdp9x.v tb.v ufields.vh
 	iverilog $(IVFLAGS) -o $@ pdp9x.v tb.v
 
-run: sim.vvp
-	vvp sim.vvp +prog=sieve4.hex
+run: sim.vvp hex
+	vvp sim.vvp +prog=$(PROG).hex
 
-trace: sim.vvp
-	vvp sim.vvp +prog=sieve4.hex +trace
+trace: sim.vvp hex
+	vvp sim.vvp +prog=$(PROG).hex +trace
 
 clean:
-	rm -f sim.vvp
+	rm -f sim.vvp *.hex

@@ -162,12 +162,15 @@ KQO:    .dd    0
 C7:     .dd    7
 KQN:    .dd    0
 KBIT:   .dd    8               ; the keyboard is device 3
+TBIT:   .dd    4               ; and the timer is device 2
+THIV:   .dd    226             ; (256-226)*256 = 7680 counts, one scroll
 QMARK:  .dd    63              ; '?'
 ERRT:   .dd    84              ; ?T unknown type
 ERRB:   .dd    66              ; ?B subscript outside the array
 AVB:    .dd    0
 ERRF:   .dd    70              ; ?F float not implemented
 ERRS:   .dd    83              ; ?S no room left for the program
+ERRD:   .dd    68              ; ?D division by zero
 HALLOC: .dd    0                ; the block HALLOC just carved
 SADDR:  .dd    0
 SADDR2: .dd    0
@@ -267,7 +270,6 @@ TEND:   .dd    0
 TPOS:   .dd    0
 TNEXT:  .dd    0
 TVAL:   .dd    0
-TMATCH: .dd    0
 TGAP:   .dd    0
 TSRC:   .dd    0
 TDST:   .dd    0
@@ -315,8 +317,7 @@ PUTC:   PSH     IX
         JMP     PNL
         LIX     CURS
         DAC     (SCRP) , X
-        ISZ     CURS
-        NOP
+        INC     CURS
         LAC     CURS
         SAD     C512
         CAL     SCRL
@@ -325,7 +326,7 @@ PUTC:   PSH     IX
 PNL:    LIX     CURS
         LAC     SPC
 PNL1:   DAC     (SCRP) , X
-        IXC
+        INX
         DIX     CURS
         LAC     CURS
         SAD     C512
@@ -340,13 +341,28 @@ PNLS:   CAL     SCRL
 PNLD:   POP     IX
         RET
 
+; A scroll takes 7680 cycles and the blitter has no interrupt line, so there is
+; nothing to sleep on -- except the timer, which is what it is for.  Arm it for
+; about the scroll's length, WAIT, and look again: the request wakes the fetch
+; even though the line is masked, which is the whole point of masking a device
+; and waiting for it rather than taking its vector.  Polling this instead cost
+; 297018 instructions on hamurabi, half of everything it executed.
 SCRL:   SCROLL
 SCRLW:  SKRDY                   ; the blitter answers for itself
+        JMP     SCRLWT
+        JMP     SCRLGO
+SCRLWT: TACK                    ; a stale request would make WAIT return at once
+        LAC     THIV
+        TLOAD
+        TARM
+        WAIT
         JMP     SCRLW
+SCRLGO: TACK                    ; and none may be left behind: an unacknowledged
+                                ; timer makes the next WAIT anywhere a no-op
         LIX     C480
         LAC     SPC
 SCRLF:  DAC     (SCRP) , X
-        IXC
+        INX
         SXD     C512
         JMP     SCRLD
         JMP     SCRLF
@@ -363,7 +379,7 @@ PNUM36: PSH     IX
         JMP     .done
         LAC     (DBUFP) , X
         CAL     PUTC
-        IXC
+        INX
         JMP     .loop
 .done:  POP     IX
         RET
@@ -376,7 +392,7 @@ PNUML:  SXD     DBEND           ; skip while characters remain
         JMP     PNUMX
         LAC     (DBUFP) , X
         CAL     PUTC            ; PUTC saves IX for itself
-        IXC
+        INX
         JMP     PNUML
 PNUMX:  POP     IX
         RET
@@ -395,26 +411,26 @@ PNUMX:  POP     IX
 
 ; print the string at SADDR
 SPRINT: PSH     IX
-        LIX     NIL
+        CLX
 SPRNL:  LAC     (SADDR) , X
         SKNZ
         JMP     SPRND
         CAL     PUTC            ; PUTC saves IX for itself
-        IXC
+        INX
         JMP     SPRNL
 SPRND:  POP     IX
         RET
 
 ; copy the string at SADDR2 to SADDR, truncating at the buffer size
 SCOPY:  PSH     IX
-        LIX     NIL
+        CLX
 SCOPL:  SXD     SLM1            ; skip while there is room for one more
         JMP     SCOPT
         LAC     (SADDR2) , X
         DAC     (SADDR) , X
         SKNZ
         JMP     SCOPD
-        IXC
+        INX
         JMP     SCOPL
 SCOPT:  CLA
         DAC     (SADDR) , X
@@ -437,7 +453,7 @@ CMDL:   CLA
         CAL     RDLINE          ; GETK has already echoed the newline
         LAC     LBUFA
         DAC     TXTP
-        LIX     NIL
+        CLX
         CAL     SKSP
         LAC     (TXTP) , X
         SKNZ
@@ -450,7 +466,7 @@ CMDL:   CLA
         JMP     CMDL
 CMDEX:  LAC     CBUFP
         DAC     TXTP
-        LIX     NIL
+        CLX
         CAL     BODY
         LAC     INPROG          ; a GOTO moves us into the stored program
         SKNZ
@@ -475,8 +491,7 @@ RDLL:   CAL     GETK
         LIX     LOFF
         LAC     TCH
         DAC     LBUF , X
-        ISZ     LOFF
-        NOP
+        INC     LOFF
         JMP     RDLL
 RDLD:   LIX     LOFF
         CLA
@@ -486,11 +501,11 @@ RDLD:   LIX     LOFF
 
 ; index of the terminating zero of the stored program
 TLEN:   PSH     IX
-        LIX     NIL
+        CLX
 TLENL:  LAC     (TXTB) , X
         SKNZ
         JMP     TLEND
-        IXC
+        INX
         JMP     TLENL
 TLEND:  PSH     IX
         POP     AC
@@ -503,25 +518,28 @@ TNUM:   PSH     IX
         LIX     TPOS
         LAC     (TXTB) , X      ; the key heads the line, so there is no parse
         DAC     TVAL
-        IXC
+        INX
 TNUMD:  LAC     (TXTB) , X
         SKNZ
         JMP     TNUMF
         SAD     NLC
         JMP     TNUMG
-        IXC
+        INX
         JMP     TNUMD
-TNUMG:  IXC
+TNUMG:  INX
 TNUMF:  PSH     IX
         POP     AC
         DAC     TNEXT
         POP     IX
         RET
 
-; where line LNUM belongs: TPOS, and TMATCH when the number is already there
+; Where line LNUM belongs: TPOS, with L set when the number is already there.
+; The verdict was a zero page cell the caller loaded and tested; L carries it
+; instead, which works here because the caller tests it at once -- a flag that
+; has to outlive a call that computes still needs a cell, since every TAD
+; writes L.
 LFIND:  CLA
         DAC     TPOS
-        DAC     TMATCH
 LFL:    LAC     TPOS
         SAD     TEND
         JMP     LFDONE
@@ -535,10 +553,10 @@ LFL:    LAC     TPOS
         SKNZ
         JMP     LFNEXT          ; the new number is larger: keep looking
         JMP     LFDONE
-LFEQ:   CLA
-        IAC
-        DAC     TMATCH
-LFDONE: RET
+LFEQ:   STL                     ; set last: the compare above writes L as carry
+        RET
+LFDONE: CLL
+        RET
 LFNEXT: LAC     TNEXT
         DAC     TPOS
         JMP     LFL
@@ -564,10 +582,8 @@ TDELL:  PSH     IX
         LAC     TCH
         SKNZ
         JMP     TDELD
-        ISZ     TSRC
-        NOP
-        ISZ     TDST
-        NOP
+        INC     TSRC
+        INC     TDST
         JMP     TDELL
 TDELD:  LAC     TEND
         CIA
@@ -611,8 +627,7 @@ STORE:          LAC     CKEY            ; COMP has already read it
         DAC     LNUM
         CAL     TLEN
         CAL     LFIND
-        LAC     TMATCH
-        SKNZ
+        SKL                     ; skip when the line is already there
         JMP     STNOD
         CAL     TDEL
 STNOD:  CAL     STBODY          ; a bare number deletes and nothing more
@@ -645,10 +660,8 @@ STCL:   LAC     TSRC
         LAC     TCH
         DAC     (TXTB) , X
         POP     IX
-        ISZ     TSRC
-        NOP
-        ISZ     TDST
-        NOP
+        INC     TSRC
+        INC     TDST
         JMP     STCL
 
 ; STBODY: nonzero when the compiled line holds anything but its key, spaces
@@ -671,8 +684,7 @@ STBL:   LAC     CK
         SAD     NLC             ; skip when it is not the newline
         JMP     STBN
         JMP     STBYES          ; anything else is a body
-STBN:   ISZ     CK
-        NOP
+STBN:   INC     CK
         JMP     STBL
 STBYES: POP     IX
         CLA
@@ -716,10 +728,10 @@ VLNEW:  LAC     VLSZ
         CAL     HCARVE
         DAC     VLB
         DAC     (VLPT) , X
-        LIX     NIL             ; a fresh block reads as zero
+        CLX                     ; a fresh block reads as zero
         CLA
 VLCLR:  DAC     (VLB) , X
-        IXC
+        INX
         SXD     VLSZ
         JMP     VLCD
         JMP     VLCLR
@@ -756,7 +768,7 @@ SALT:   SKNZ
         JMP     SALNEW
         DAC     SAP             ; unlink the head
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (SAP) , X
         POP     IX
         DAC     SAT
@@ -773,10 +785,10 @@ SALNEW: LAC     SASZ
         CAL     HCARVE
         DAC     SAP
 SALCL:  PSH     IX              ; a body always starts empty
-        LIX     NIL
+        CLX
         CLA
 SALCLL: DAC     (SAP) , X
-        IXC
+        INX
         SXD     SASZ
         JMP     SALCD
         JMP     SALCLL
@@ -792,7 +804,7 @@ SFREE:  LAC     SASZ
         JMP     SFRL
 SFR8:   LAC     FL8
 SFRL:   PSH     IX
-        LIX     NIL
+        CLX
         DAC     (SAP) , X       ; the old head becomes the next
         POP     IX
         LAC     SASZ
@@ -814,7 +826,7 @@ SGROW:  DAC     SAT
         TAD     ONE
         DAC     VADR            ; wh, the capacity
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         POP     IX
         DAC     SASZ
@@ -831,7 +843,7 @@ SGROW:  DAC     SAT
         TAD     ONE
         DAC     SAP
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (SAP) , X
         POP     IX
         DAC     SGOLD
@@ -853,7 +865,7 @@ SGROW:  DAC     SAT
         DAC     SASZ
         CAL     SFREE
         PSH     IX              ; publish the new body and capacity
-        LIX     NIL
+        CLX
         LAC     VLB
         TAD     ONE
         DAC     VADR
@@ -898,7 +910,7 @@ VGETL:  CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         DAC     MDL
         POP     IX
@@ -907,7 +919,7 @@ VGETL:  CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         DAC     MDH
         POP     IX
@@ -918,7 +930,7 @@ VPUTL:  CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     MDL
         DAC     (VADR) , X
         POP     IX
@@ -927,7 +939,7 @@ VPUTL:  CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     MDH
         DAC     (VADR) , X
         POP     IX
@@ -989,7 +1001,7 @@ VGET:   CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         POP     IX
         RET
@@ -998,7 +1010,7 @@ VPUTV:  CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     VVAL
         DAC     (VADR) , X
         POP     IX
@@ -1007,7 +1019,7 @@ VPUTV:  CAL     VDESC
 VTGET:  CAL     VDESC
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         POP     IX
         RET
@@ -1015,7 +1027,7 @@ VTGET:  CAL     VDESC
 VTPUTV: CAL     VDESC
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     VVAL
         DAC     (VADR) , X
         POP     IX
@@ -1035,14 +1047,14 @@ VARRA:  DAC     VLN
         CAL     VDESC
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         POP     IX
         SKNZ
         JMP     VARST
         JMP     VARGO
 VARST:  PSH     IX
-        LIX     NIL
+        CLX
         LAC     C5
         DAC     (VADR) , X
         POP     IX
@@ -1058,14 +1070,14 @@ VBODY:  CAL     VDESC
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         POP     IX
         SKNZ
         JMP     VBNEW
         RET
 VBNEW:  PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VLB) , X       ; the type says how big the body is
         POP     IX
         SAD     C5
@@ -1078,7 +1090,7 @@ VBALL:  DAC     VLSZ
         CAL     SALLOC
         DAC     VLT
         PSH     IX              ; publish the pointer and the capacity
-        LIX     NIL
+        CLX
         LAC     VLT
         DAC     (VADR) , X
         POP     IX
@@ -1087,7 +1099,7 @@ VBALL:  DAC     VLSZ
         TAD     ONE             ; wh, the capacity
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     VLSZ
         DAC     (VADR) , X
         POP     IX
@@ -1109,7 +1121,7 @@ VBALL:  DAC     VLSZ
 VNAME:  LAC     (TXTP) , X
         TAD     MACHR
         DAC     VN1
-        IXC
+        INX
         CLA
         DAC     VN2
         LAC     (TXTP) , X
@@ -1124,7 +1136,7 @@ VNAME:  LAC     (TXTP) , X
         TAD     MACHR
         IAC                     ; letters occupy 1 to 26
         DAC     VN2
-        IXC
+        INX
         JMP     VNDONE
 VNDIG:  LAC     (TXTP) , X
         TAD     M0C
@@ -1139,7 +1151,7 @@ VNDIG:  LAC     (TXTP) , X
         TAD     M0C
         TAD     C27             ; digits occupy 27 to 36
         DAC     VN2
-        IXC
+        INX
 VNDONE: LAC     VN2             ; packed as class*32 + letter, so the call
         SHA                     ; sites can go on holding a single word
         SHA
@@ -1173,7 +1185,7 @@ SKSP:   LAC     (TXTP) , X
         SAD     SPC             ; the next instruction runs when they match
         JMP     SKSP1
         RET
-SKSP1:  IXC
+SKSP1:  INX
         JMP     SKSP
 
 ; AC -> sign bit of AC, 0 or 1
@@ -1212,19 +1224,19 @@ FACT:   CAL     SKSP
         JMP     FNUM
         JMP     FVAR
 
-FPAR:   IXC
+FPAR:   INX
         CAL     EXPR            ; the nested expression set ACH already; the
         PSH     AC              ; round trip through the stack must not lose it
         LAC     ACH
         PSH     AC
         CAL     SKSP
-        IXC                 ; consume the ')'
+        INX                 ; consume the ')'
         POP     AC
         DAC     ACH
         POP     AC
         RET
 
-FNEG:   IXC
+FNEG:   INX
         CAL     FACT            ; negate the pair, not just the low word
         CMA
         DAC     FNTL
@@ -1245,18 +1257,18 @@ FNEG:   IXC
 
 ; FABS, FSGN, FITR, FSQT.  The second letter tells them apart except for the
 ; two beginning with S, where the third settles it.
-FFUNC:  IXC
+FFUNC:  INX
         LAC     (TXTP) , X
         SAD     CL              ; FLEN takes a string, not an expression
         JMP     FCLEN
         PSH     AC              ; the selector letters ride on the stack: the
-        IXC                     ; argument may contain another function call,
+        INX                     ; argument may contain another function call,
         LAC     (TXTP) , X      ; and a global would be overwritten by it
         PSH     AC
-        IXC
-        IXC                     ; step over the fourth letter
+        INX
+        INX                     ; step over the fourth letter
         CAL     SKSP
-        IXC                     ; and the open parenthesis
+        INX                     ; and the open parenthesis
         CAL     EXPR
         DAC     FARG
         POP     AC
@@ -1264,7 +1276,7 @@ FFUNC:  IXC
         POP     AC
         DAC     FSEL
         CAL     SKSP
-        IXC                     ; and the close parenthesis
+        INX                     ; and the close parenthesis
         LAC     FSEL
         SAD     CA
         JMP     FCABS
@@ -1279,11 +1291,11 @@ FFUNC:  IXC
         JMP     FCSGN
         JMP     FCSQT
 
-FFLEN:  IXC
-        IXC
-        IXC                     ; past LEN
+FFLEN:  INX
+        INX
+        INX                     ; past LEN
         CAL     SKSP
-        IXC                     ; the open parenthesis
+        INX                     ; the open parenthesis
         CAL     SKSP
         CAL     VNAME
         DAC     TMPV
@@ -1291,7 +1303,7 @@ FFLEN:  IXC
         CAL     SLENF
         DAC     SLNV
         CAL     SKSP
-        IXC                     ; the close parenthesis
+        INX                     ; the close parenthesis
         LAC     SLNV
         RET
 
@@ -1387,14 +1399,14 @@ FVLONG: LAC     TMPV
         RET
 FARR:   LAC     TMPV
         DAC     SVARI
-        IXC                     ; the open parenthesis
+        INX                     ; the open parenthesis
         CAL     EXPR
         DAC     TMPV
         CAL     SKSP
-        IXC                     ; the close parenthesis
+        INX                     ; the close parenthesis
         CAL     AVADDR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (AADDR) , X
         POP     IX
         RET
@@ -1405,7 +1417,7 @@ FVARS:  CAL     VSTRA
 
 ; the leading signed integer of the string at SADDR
 SVNUM:  PSH     IX
-        LIX     NIL
+        CLX
         CLA
         DAC     NUM
         DAC     SNEG
@@ -1416,7 +1428,7 @@ SVNUM:  PSH     IX
 SVNM:   CLA
         IAC
         DAC     SNEG
-        IXC
+        INX
 SVNL:   LAC     (SADDR) , X
         TAD     M0C
         DAC     DIGIT
@@ -1434,7 +1446,7 @@ SVNL:   LAC     (SADDR) , X
         TAD     T10
         TAD     DIGIT
         DAC     NUM
-        IXC
+        INX
         JMP     SVNL
 SVND:   POP     IX
         LAC     SNEG
@@ -1457,7 +1469,7 @@ AVADDR: LAC     SVARI
         TAD     ONE
         DAC     VADR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (VADR) , X
         POP     IX
         CIA
@@ -1473,11 +1485,11 @@ AVERR:  LAC     ERRB
 
 ; length of the string at SADDR
 SLENF2: PSH     IX              ; the same count, over SADDR2
-        LIX     NIL
+        CLX
 SLEN2L: LAC     (SADDR2) , X
         SKNZ
         JMP     SLEN2D
-        IXC
+        INX
         JMP     SLEN2L
 SLEN2D: PSH     IX
         POP     AC
@@ -1487,11 +1499,11 @@ SLEN2D: PSH     IX
         RET
 
 SLENF:  PSH     IX
-        LIX     NIL
+        CLX
 SLENL:  LAC     (SADDR) , X
         SKNZ
         JMP     SLEND
-        IXC
+        INX
         JMP     SLENL
 SLEND:  PSH     IX
         POP     AC
@@ -1506,7 +1518,7 @@ SLEND:  PSH     IX
 ; widening turned it into -131072 and the unary minus gave +131072 back.
 ;
 ; Times ten is still three doublings and an add, only over the pair: doubling
-; chains LSL into RLA, so the low word's top bit arrives at the high word's
+; chains LSL into RAL, so the low word's top bit arrives at the high word's
 ; bottom.
 FNUM:   CLA
         DAC     NUM
@@ -1546,7 +1558,7 @@ FN10:   CLL                     ; plus the digit
         LAC     NUMH
         TAD     FNCY
         DAC     NUMH
-FN11:   IXC
+FN11:   INX
         JMP     FNUML
 
 ; double the pair in NUMH and NUM
@@ -1554,7 +1566,7 @@ FNDBL:  LAC     NUM
         LSL
         DAC     NUM
         LAC     NUMH
-        RLA
+        RAL
         DAC     NUMH
         RET
 
@@ -1572,7 +1584,7 @@ POWL:   PSH     AC
         JMP     POWC
         POP     AC
         RET
-POWC:   IXC
+POWC:   INX
         CAL     FACT
         DAC     PEXP
         POP     AC
@@ -1618,7 +1630,7 @@ TERML:  PSH     AC              ; the pair, low word first
         RET
 ; A product of two words needs thirty-six bits to be exact, which is the whole
 ; reason the channel exists: MUL kept the low half and threw the rest away.
-TSTAR:  IXC
+TSTAR:  INX
         CAL     POWER
         DAC     M2
         POP     AC              ; the left operand's high half is discarded:
@@ -1631,7 +1643,7 @@ TSTAR:  IXC
         JMP     TERML
 ; Division takes the whole thirty-six bits of the left operand, so a quotient
 ; that fits a word comes out right even when the dividend did not.
-TSLASH: IXC
+TSLASH: INX
         CAL     POWER
         DAC     M2
         POP     AC
@@ -1639,10 +1651,14 @@ TSLASH: IXC
         POP     AC
         DAC     MDL
         CAL     DIVS36
-        LAC     MDH
+        SKNL                    ; L set means the divisor was zero.  No quotient
+        JMP     TSLZ            ; can mean that, the whole word being a valid
+        LAC     MDH             ; one, so the divide reports it in L
         DAC     ACH
         LAC     MDL
         JMP     TERML
+TSLZ:   LAC     ERRD
+        JMP     ERROR
 
 ; The evaluator carries thirty-six bits: AC is the low half and ACH the high.
 ; Callers that only want a word read AC and ignore ACH, which is every caller
@@ -1663,7 +1679,7 @@ EXPRL:  PSH     AC              ; the pair, low word first
         DAC     ACH
         POP     AC
         RET
-EPLUS:  IXC
+EPLUS:  INX
         CAL     TERM
         DAC     EOPL            ; the right operand
         LAC     ACH
@@ -1682,7 +1698,7 @@ EPLUS:  IXC
         DAC     ACH
 EPNC:   LAC     ETMP
         JMP     EXPRL
-EMIN:   IXC
+EMIN:   INX
         CAL     TERM
         DAC     EOPL            ; negate the right operand, then add
         LAC     ACH
@@ -1729,18 +1745,25 @@ TIMES10: SHA
         TAD     T10
         RET
 
-; the digit at the text pointer, in DIGIT and in AC, or -1 when there is none
+; The digit at the text pointer, in DIGIT and in AC, with L set when it was one.
+;
+; The verdict used to be the value: -1 for "not a digit", which is a sentinel,
+; and a sentinel is a value stolen out of the domain to carry news about it.
+; L is a register of its own now and nothing restores it across a call, so it
+; can carry the news and leave AC to carry the digit.
 LDIG:   LAC     (TXTP) , X
         TAD     M0C
         DAC     DIGIT
                 SKNM                    ; skip when not negative
-        RET                     ; below '0', so already the answer
+        JMP     LDIGN           ; below '0'
         TAD     M10
                 SKM                     ; skip when negative, which is a digit
-        JMP     LDIGN
-        LAC     DIGIT
+        JMP     LDIGN           ; above '9'
+        LAC     DIGIT           ; the verdict is set last: TAD writes L, so it
+        STL                     ; would trample anything set before the tests
         RET
-LDIGN:  LAC     MONE
+LDIGN:  LAC     DIGIT
+        CLL
         RET
 RDLN:   LAC     (TXTP) , X
         DAC     LNMK
@@ -1748,10 +1771,10 @@ RDLN:   LAC     (TXTP) , X
         SAD     LNTAG           ; skip when it is not a line number
         JMP     RDLN1
         JMP     RDLERR
-RDLN1:  IXC
+RDLN1:  INX
         LAC     (TXTP) , X
         DAC     LNV
-        IXC
+        INX
         RET
 
 ; ---------------------------------------------------------------------
@@ -1771,19 +1794,19 @@ RDLN1:  IXC
 CNLOOK: PSH     IX
         AND     C31
         DAC     CNL
-        LIX     NIL
+        CLX
 CNLL:   LAC     (CNAMP) , X
         SKNZ
         JMP     CNLNO
         DAC     CNAME
         DIX     CNLI
-        LIX     NIL
+        CLX
         LAC     (CNAME) , X     ; the name's first character is its letter
         AND     C31
         SAD     CNL             ; skip when it is not this one
         JMP     CNLYES
         LIX     CNLI
-        IXC
+        INX
         JMP     CNLL
 CNLYES: POP     IX
         LAC     CNAME
@@ -1799,13 +1822,14 @@ CEMIT:  PSH     IX
         LIX     CO
         LAC     CEMT
         DAC     (CBUFP) , X
-        ISZ     CO
-        NOP
+        INC     CO
         POP     IX
         LAC     CEMT
         RET
 
-; CLET: nonzero when a letter stands at the text pointer
+; CLET: the character at the text pointer in AC, with L set when it is a letter.
+; The verdict was in AC before, which meant throwing the character away to make
+; room for it and reading it again afterwards.
 CLET:   LAC     (TXTP) , X
         TAD     MACHR
                 SKNM                    ; skip when not negative
@@ -1814,10 +1838,11 @@ CLET:   LAC     (TXTP) , X
         TAD     MZCHR
                 SKM                     ; skip when negative, so within A..Z
         JMP     CLETN
-        CLA
-        IAC
+        LAC     (TXTP) , X      ; a letter: the character back, and L to say so
+        STL
         RET
-CLETN:  CLA
+CLETN:  LAC     (TXTP) , X
+        CLL
         RET
 
 ; CLNUM: the line number at the text pointer, emitted as a marker and a value.
@@ -1855,11 +1880,10 @@ CCMD:   CLA
         DAC     CPW
         DIX     CSAVE
 CCMDC:  CAL     CLET
-        SKNZ
+        SKL                     ; skip while it is a letter
         JMP     CCMDV
-        ISZ     CPW
-        NOP
-        IXC
+        INC     CPW
+        INX
         JMP     CCMDC
 CCMDV:  LAC     CPW
         SKNZ
@@ -1888,8 +1912,7 @@ CCMDL:  LAC     CK
         SAD     CN              ; skip when the letters differ
         JMP     CCMDM
         JMP     CCMDNO
-CCMDM:  ISZ     CK
-        NOP
+CCMDM:  INC     CK
         JMP     CCMDL
 
 CCMDOK: LIX     CK              ; nonzero when the name goes on, so a prefix
@@ -1918,7 +1941,7 @@ CCMDOK: LIX     CK              ; nonzero when the name goes on, so a prefix
 CCMDD:  LAC     CPT             ; a point, after the whole name or a prefix
         TAD     CDOTB
         DAC     CPT
-        IXC
+        INX
         JMP     CCMDE
 CCMDF:  LAC     CN              ; no point, so this must be the whole name
         SKNZ
@@ -1960,19 +1983,18 @@ CCONDL: LAC     (TXTP) , X
         SAD     RPAR            ; skip when it is not a close paren
         JMP     CCCLOS
         JMP     CCCOPY
-CCOPEN: ISZ     CDEP
-        NOP
+CCOPEN: INC     CDEP
         JMP     CCCOPY
 CCCLOS: DSZ     CDEP            ; skip when the depth falls to zero
         JMP     CCCOPY
         JMP     CCLAST
 CCCOPY: LAC     (TXTP) , X
         CAL     CEMIT
-        IXC
+        INX
         JMP     CCONDL
 CCLAST: LAC     (TXTP) , X      ; the closing paren belongs to the condition
         CAL     CEMIT
-        IXC
+        INX
         RET
 
 ; COMP: compile the line in LBUF.  The key lands in CKEY, zero when the line
@@ -1980,7 +2002,7 @@ CCLAST: LAC     (TXTP) , X      ; the closing paren belongs to the condition
 COMP:   PSH     IX
         LAC     LBUFA
         DAC     TXTP
-        LIX     NIL
+        CLX
         CLA
         DAC     CO
         DAC     CPQ
@@ -1997,7 +2019,7 @@ COMPS:  LAC     (TXTP) , X      ; the spaces ahead of a command are text, and
         JMP     COMPSP
         JMP     COMPS1
 COMPSP: CAL     CEMIT
-        IXC
+        INX
         JMP     COMPS
 COMPS1: CAL     CCMD
 COMPB:  LAC     (TXTP) , X
@@ -2016,11 +2038,10 @@ COMPX:  LAC     (TXTP) , X
         SKNZ
         JMP     COMPC
         CAL     LDIG
-                SKNM                    ; skip when not negative, so a digit
+                SKL                     ; skip when it was a digit
         JMP     COMPC
         CAL     CLNUM
-        DSZ     CTGT
-        NOP
+        DEC     CTGT
         JMP     COMPB
 COMPQ:  LAC     CPQ
         XOR     ONE
@@ -2028,11 +2049,11 @@ COMPQ:  LAC     CPQ
         JMP     COMPC
 COMPSE: LAC     (TXTP) , X      ; the semicolon, then another command may come
         CAL     CEMIT
-        IXC
+        INX
         JMP     COMPS
 COMPC:  LAC     (TXTP) , X
         CAL     CEMIT
-        IXC
+        INX
         JMP     COMPB
 COMPD:  LAC     NLC             ; every line ends with one
         CAL     CEMIT
@@ -2040,7 +2061,7 @@ COMPD:  LAC     NLC             ; every line ends with one
         SKNZ                    ; neither key nor length to fill in
         JMP     CMPDX
         PSH     IX
-        LIX     ONE
+        ONEX
         LAC     CO
         DAC     (CBUFP) , X
         POP     IX
@@ -2072,7 +2093,7 @@ RDLNT:   CLA
         DAC     LSOR
         DAC     LFD
         CAL     LDIG            ; whether there is a number here at all is a
-                SKNM            ; property of the first character, so the loop
+                SKL             ; property of the first character, so the loop
         JMP     RDLTZ           ; is entered knowing and carries no flag
 RDLTG:  LAC     LNV
         CAL     TIMES10
@@ -2081,9 +2102,9 @@ RDLTG:  LAC     LNV
         TAD     M100
                 SKM                     ; skip while still below a hundred
         JMP     RDLERR          ; more than two digits of group
-        IXC
+        INX
         CAL     LDIG
-                SKNM                    ; skip when not negative, so a digit
+                SKL                     ; skip when it was a digit
         JMP     RDLTP
         JMP     RDLTG
 RDLTZ:  CLA
@@ -2095,9 +2116,9 @@ RDLTP:  LAC     LNV             ; only the group has been read so far
         SAD     DOT             ; skip when it is not a point
         JMP     RDLTF
         JMP     RDLTPD
-RDLTF:  IXC
+RDLTF:  INX
 RDLTS:  CAL     LDIG
-                SKNM                    ; skip when not negative, so a digit
+                SKL                     ; skip when it was a digit
         JMP     RDLTPD
         LAC     LFD
         SAD     C3              ; skip while there is room for another digit
@@ -2109,9 +2130,8 @@ RDLTS:  CAL     LDIG
         LAC     LSOR            ; the digits summed: zero exactly when every
         TAD     DIGIT           ; one of them was, which is all anyone asks
         DAC     LSOR
-        ISZ     LFD
-        NOP
-        IXC
+        INC     LFD
+        INX
         JMP     RDLTS
 RDLTPD: LAC     LFD             ; pad the step out to three digits
         SAD     C3              ; skip while it is still short
@@ -2120,8 +2140,7 @@ RDLTPD: LAC     LFD             ; pad the step out to three digits
 RDLTPZ: LAC     LNV
         CAL     TIMES10
         DAC     LNV
-        ISZ     LFD
-        NOP
+        INC     LFD
         JMP     RDLTPD
 RDLTD:  LAC     (TXTP) , X
         SAD     DOT             ; skip when it is not a point
@@ -2138,9 +2157,9 @@ EOL:    LAC     (TXTP) , X
         RET                     ; end of text
         SAD     NLC             ; skip when not a newline
         JMP     EOL1
-        IXC
+        INX
         JMP     EOL
-EOL1:   IXC
+EOL1:   INX
         RET
 ; =====================================================================
 ; Finding a line.
@@ -2153,15 +2172,15 @@ EOL1:   IXC
 ; its chunks, its build and its invalidation on every edit are unnecessary.
 ; =====================================================================
 
-; LINEXT: step the text pointer to the line after this one
-LINEXT: PSH     IX
-        POP     AC
-        DAC     LIT
-        IXC
-        LAC     (TXTP) , X      ; the length counts the whole line
-        TAD     LIT
-        DAC     LIT
-        LIX     LIT
+; LINEXT: step the text pointer to the line after this one.
+;
+; TADX adds memory straight into IX, so the length never has to travel through
+; AC and a scratch cell to get there: step onto the length, add it, and take
+; back the one the step cost.  AC is left alone, which the walk did not need
+; but no longer has to work around.
+LINEXT: INX                     ; onto the length, which counts the whole line
+        TADX    (TXTP) , X
+        TADX    MONE            ; the step onto the length was not part of it
         RET
 
 ; LILOOK: TARG -> the head of that line in AC, biased by one so that zero can
@@ -2169,7 +2188,7 @@ LINEXT: PSH     IX
 LILOOK: PSH     IX
         LAC     TXTB
         DAC     TXTP
-        LIX     NIL
+        CLX
 LILL:   LAC     (TXTP) , X
         SKNZ
         JMP     LILMISS
@@ -2194,7 +2213,7 @@ LILMISS: POP    IX
 LIGE:   PSH     IX
         LAC     TXTB
         DAC     TXTP
-        LIX     NIL
+        CLX
         CLA
         DAC     LIGP
 LIGL:   LAC     (TXTP) , X
@@ -2244,7 +2263,7 @@ FINDX:  LAC     ERRL
 ; =====================================================================
 ; commands
 ; =====================================================================
-RUN:    LIX     NIL             ; IX is the text pointer from here on
+RUN:    CLX                     ; IX is the text pointer from here on
 NEXT:   CAL     STEP
         LAC     INPROG          ; QUIT or the end of the text clears it
         SKNZ
@@ -2262,20 +2281,18 @@ STEP:   LAC     BRK
 STEP1:  LAC     (TXTP) , X      ; the key heads the line, its length follows,
         SKNZ                    ; and the body is past the pair
         JMP     ENDRUN
-        IXC
-        IXC
+        INX
+        INX
 BODY:   CAL     SKSP
 ; Dispatch through a table instead of a chain of comparisons.  Indexing by
 ; the low five bits of the command letter needs no range check: 'A'..'Z' map
 ; onto 1..26 and anything else lands on an entry that skips the line.  The
 ; table holds jumps rather than addresses, because the machine indirects once,
 ; not twice.
-        LAC     (TXTP) , X
-        AND     C31
-        DAC     TMPV
         DIX     TPSAVE          ; park the text pointer, IX becomes the index
-        LIX     TMPV
-        CAL     (CTABP) , X     ; the table holds jumps, so a CAL through it
+        LIX     (TXTP) , X      ; the letter, read through the pointer it parks
+        ANDX    C31             ; and masked in IX, so it never passes through
+        CAL     (CTABP) , X     ; AC.  The table holds jumps, so a CAL through it
         LAC     MORE            ; lands in the handler and returns here
         SKNZ
         RET
@@ -2283,7 +2300,7 @@ BODY:   CAL     SKSP
 
 ; SET v = expression
 DOSET:  LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
         CAL     SKSP
         CAL     VNAME
         DAC     SVAR            ; not TMPV: the evaluator uses that one
@@ -2305,20 +2322,20 @@ DOSET:  LIX     TPSAVE
 ; SET v(i) = expression
 DOSARR: LAC     SVAR
         DAC     SVARI
-        IXC
+        INX
         CAL     EXPR
         DAC     ASUB
         CAL     SKSP
-        IXC                     ; the close parenthesis
+        INX                     ; the close parenthesis
         CAL     SKSP
-        IXC                     ; the equals sign
+        INX                     ; the equals sign
         CAL     EXPR
         DAC     AVAL
         LAC     ASUB
         DAC     TMPV
         CAL     AVADDR
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     AVAL
         DAC     (AADDR) , X
         POP     IX
@@ -2328,8 +2345,8 @@ DOSARR: LAC     SVAR
 ; SET v AS INT | STRING | FLOAT.  The type lives in a table beside the
 ; variables rather than in the spelling of the name, so a new type costs a
 ; table entry instead of a new sigil.
-DECLAR: IXC
-        IXC                     ; past AS
+DECLAR: INX
+        INX                     ; past AS
         CAL     SKSP
         LAC     (TXTP) , X
         DAC     TMPV            ; the initial tells the types apart
@@ -2381,7 +2398,7 @@ ERROR:  DAC     SCH
         POP     SP
         JMP     CMDL
 
-DOSASN: IXC                     ; the equals sign
+DOSASN: INX                     ; the equals sign
         CAL     SKSP
         LAC     SVAR
         CAL     VTGET
@@ -2418,7 +2435,7 @@ DOSSTR: LAC     SVAR
         TAD     MACHR
                 SKNM                    ; skip when not negative
         JMP     SETSN
-        IXC                     ; a letter: bare, or the start of a sum?
+        INX                     ; a letter: bare, or the start of a sum?
         LAC     (TXTP) , X
         DAC     SCH
         TADX    MONE
@@ -2479,10 +2496,8 @@ SETSNL: LAC     SSRC
         LAC     SCH
         DAC     (SADDR) , X
         POP     IX
-        ISZ     SSRC
-        NOP
-        ISZ     SOFF
-        NOP
+        INC     SSRC
+        INC     SOFF
         JMP     SETSNL
 SETSND: PSH     IX
         LIX     SOFF
@@ -2496,7 +2511,7 @@ SETSND: PSH     IX
 ; closing quote and count -- so the destination can be grown once rather than
 ; truncated.  Without this a literal longer than a small body would be cut at
 ; eight characters instead of promoting.
-SETSL:  IXC                     ; past the opening quote
+SETSL:  INX                     ; past the opening quote
         PSH     IX
         CLA
         DAC     SOFF
@@ -2505,9 +2520,8 @@ SETSLM: LAC     (TXTP) , X
         JMP     SETSLE
         SAD     QUOTE
         JMP     SETSLE
-        ISZ     SOFF
-        NOP
-        IXC
+        INC     SOFF
+        INX
         JMP     SETSLM
 SETSLE: POP     IX
         LAC     SOFF
@@ -2525,14 +2539,13 @@ SETSL1: LAC     (TXTP) , X
         LAC     SCH
         DAC     (SADDR) , X
         POP     IX
-        ISZ     SOFF
-        NOP
-        IXC
+        INC     SOFF
+        INX
         LAC     SOFF
         SAD     SLM1
         JMP     SETSLD
         JMP     SETSL1
-SETSLQ: IXC
+SETSLQ: INX
 SETSLD: PSH     IX
         LIX     SOFF
         CLA
@@ -2544,7 +2557,7 @@ SETSLD: PSH     IX
 
 ; TYPE item {, item}   where item is "string" or ! or an expression
 DOTYPE: LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
 DOTYL:  CAL     SKSP
         LAC     (TXTP) , X
         SKNZ
@@ -2601,41 +2614,41 @@ DOTYSV: CAL     VNAME
         CAL     VSTRA
         CAL     SPRINT
         JMP     DOTYC
-DOTYB:  IXC
+DOTYB:  INX
         LAC     NLC
         CAL     PUTC
         JMP     DOTYC
-DOTYS:  IXC
+DOTYS:  INX
 DOTYS1: LAC     (TXTP) , X
         SKNZ
         JMP     DOTYD
         SAD     QUOTE
         JMP     DOTYS2
         CAL     PUTC
-        IXC
+        INX
         JMP     DOTYS1
-DOTYS2: IXC
+DOTYS2: INX
 DOTYC:  CAL     SKSP
         LAC     (TXTP) , X
         SAD     COMMA
         JMP     DOTYM           ; a comma: another item follows
         JMP     DOTYD
-DOTYM:  IXC
+DOTYM:  INX
         JMP     DOTYL
 DOTYD:  CAL     EOS
         RET
 
 ; IF (expression) neg, zero, pos
 DOIF: LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
         CAL     SKSP
-        IXC                 ; consume the '('
+        INX                 ; consume the '('
         CAL     EXPR
         DAC     IFV
         LAC     ACH             ; the sign of a thirty-six bit value lives in
         DAC     IFVH            ; the high word, and a low word that happens to
         CAL     SKSP            ; look negative would send the test the wrong way
-        IXC                 ; consume the ')'
+        INX                 ; consume the ')'
         LAC     IFV
         SKNZ
         JMP     DOIFHZ
@@ -2666,17 +2679,16 @@ DOIFG:  CAL     SKSP            ; walk to the selected target
         SAD     LNTAG           ; skip when it is not a line number
         JMP     DOIFS
         JMP     RDLERR
-DOIFS:  IXC
-        IXC
-        DSZ     ARGN
-        NOP
+DOIFS:  INX
+        INX
+        DEC     ARGN
         CAL     SKSP
         LAC     (TXTP) , X
         SAD     COMMA           ; fewer targets than arms: fall through to
         JMP     DOIFN           ; the next line, which is what FOCAL does
         CAL     EOS
         RET
-DOIFN:  IXC
+DOIFN:  INX
         JMP     DOIFG
 DOIFR:  CAL     RDLN
         DAC     TARG
@@ -2687,7 +2699,7 @@ DOIFJ:  CAL     FIND
 
 ; GOTO n
 DOGOTO: LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
         CAL     SKSP
         CAL     RDLN
         DAC     TARG
@@ -2706,13 +2718,13 @@ DOGOTO: LIX     TPSAVE
 DOWRIT: LIX     TPSAVE
         CAL     EOL
         PSH     IX
-        LIX     NIL
+        CLX
 DOWR1:  LAC     (TXTB) , X      ; the stored program, not the line just typed
         SKNZ
         JMP     DOWR2
         CAL     WKEYP           ; the key heads every line
-        IXC
-        IXC                     ; and its length, which is not printed
+        INX
+        INX                     ; and its length, which is not printed
 DOWR3:  LAC     (TXTB) , X
         SKNZ
         JMP     DOWR2
@@ -2726,20 +2738,20 @@ DOWR3:  LAC     (TXTB) , X
         SAD     LNTAG           ; skip when it is not a line number
         JMP     DOWR6
         CAL     WCMD            ; a command word
-        IXC
+        INX
         JMP     DOWR3
-DOWR6:  IXC                     ; a line number: its value is the next word
+DOWR6:  INX                     ; a line number: its value is the next word
         LAC     (TXTB) , X
         CAL     WKEYP
-        IXC
+        INX
         JMP     DOWR3
 DOWR5:  LAC     (TXTB) , X
         CAL     PUTC
-        IXC
+        INX
         JMP     DOWR3
 DOWR4:  LAC     NLC
         CAL     PUTC
-        IXC
+        INX
         JMP     DOWR1
 DOWR2:  POP     IX
         RET
@@ -2760,15 +2772,14 @@ WCMD:   PSH     IX
         SRA
         AND     C7
         DAC     WCH2            ; letters written
-        LIX     NIL
+        CLX
 WCMDL:  LAC     WCH2
         SKNZ
         JMP     WCMDD
         LAC     (WN) , X
         CAL     PUTC
-        IXC
-        DSZ     WCH2
-        NOP
+        INX
+        DEC     WCH2
         JMP     WCMDL
 WCMDD:  LAC     WCH
         AND     CDOTB           ; the point, exactly as it was typed
@@ -2824,13 +2835,13 @@ WK2:    LAC     WSTEP
 DOERAS: LIX     TPSAVE
         CAL     EOL
         PSH     IX
-        LIX     NIL
+        CLX
         CLA
 DOER1:  DAC     (VPTRB) , X
         DAC     (TPTRB) , X
         DAC     (SPTRB) , X
         DAC     (APTRB) , X
-        IXC
+        INX
         SXD     C37
         JMP     DOER2
         JMP     DOER1
@@ -2850,7 +2861,7 @@ DOER2:  LAC     HEAPTOP
 ; stored program: without it, a DO typed at the prompt would carry on running
 ; the program from wherever the typed line's offset happened to fall.
 DODO:   LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
         CAL     SKSP
         CAL     RDLN
         DAC     TARG
@@ -2924,7 +2935,7 @@ DODOD:  POP     IX
 ; KSF tests the device flag and skips in one instruction without touching AC,
 ; which is the whole point of putting status behind IOT rather than in memory.
 DOASK:  LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
 DOASKL: CAL     SKSP
         CAL     VNAME
         DAC     SVAR
@@ -2947,7 +2958,7 @@ DOASKC: CAL     SKSP
         JMP     DOASKM
         CAL     EOS
         RET
-DOASKM: IXC
+DOASKM: INX
         JMP     DOASKL
 
 ; ASK v$ reads a whole line of text, not a number
@@ -2968,8 +2979,7 @@ ASKSL:  CAL     GETK
         LAC     SCH
         DAC     (SADDR) , X
         POP     IX
-        ISZ     SOFF
-        NOP
+        INC     SOFF
         JMP     ASKSL
 ASKSD:  PSH     IX
         LIX     SOFF
@@ -3022,7 +3032,8 @@ RDKP:   LAC     NUM
 ; The keyboard delivers a raw code plus the modifiers that were held with it,
 ; and reconstructing the character is the CPU's job.  Doing it in the handler
 ; means the mainline only ever sees finished characters.
-KBDISR: PSH     AC , IX
+KBDISR: PSH     AC , IX , L    ; L too: entry does not save it, and this
+                                ; push was happening anyway
         KRAW
         DAC     KRAWV
         KMOD
@@ -3057,7 +3068,7 @@ KBRK:   CLA
         IAC
         DAC     BRK
         KACK
-        POP     AC , IX
+        POP     AC , IX , L
         SKNI
         RET
         RTI
@@ -3074,7 +3085,7 @@ KDONE1: LAC     KCHR            ; into the queue: the mainline may be busy, and
         LAC     KQN
         DAC     KQI
         KACK                    ; collected, scanning may resume
-        POP     AC , IX
+        POP     AC , IX , L
         SKNI
         RET
         RTI
@@ -3085,7 +3096,7 @@ KDONE1: LAC     KCHR            ; into the queue: the mainline may be busy, and
 ; full is no reason to stop listening to the rest of the machine.
 KFULL:  LAC     KBIT
         IMCLR
-        POP     AC , IX
+        POP     AC , IX , L
         SKNI
         RET
         RTI
@@ -3100,7 +3111,10 @@ GETK:   LAC     KQI
         SAD     KQO             ; skip when the queue is not empty
         JMP     GETKW
         JMP     GETKD
-GETKW:  WAIT
+GETKW:  TACK                    ; the scroll wait leaves the timer armed, and it
+                                ; may fire in here; an unacknowledged request
+                                ; would turn this WAIT into a spin
+        WAIT
         JMP     GETK
 GETKD:
         PSH     IX
@@ -3141,13 +3155,13 @@ EOS:    LAC     (TXTP) , X
         JMP     EOSN
         SAD     SEMI
         JMP     EOSS
-        IXC
+        INX
         JMP     EOS
-EOSN:   IXC
+EOSN:   INX
 EOSZ:   CLA
         DAC     MORE
         RET
-EOSS:   IXC
+EOSS:   INX
         CLA
         IAC
         DAC     MORE
@@ -3159,16 +3173,16 @@ EOSS:   IXC
 ; and calls BODY again.  The loop variable lives in the ordinary variable
 ; table, exactly as FOCAL specifies, so the body can read and even change it.
 DOFOR:  LIX     TPSAVE
-        IXC                     ; past the command word
+        INX                     ; past the command word
         CAL     SKSP
         CAL     VNAME
         DAC     FVARI
         CAL     SKSP
-        IXC                     ; the equals sign
+        INX                     ; the equals sign
         CAL     EXPR
         DAC     FCUR
         CAL     SKSP
-        IXC                     ; the first comma
+        INX                     ; the first comma
         CAL     EXPR
         DAC     FLIM            ; provisionally the limit
         CLA
@@ -3179,13 +3193,13 @@ DOFOR:  LIX     TPSAVE
         SAD     COMMA           ; a third field means that was the step
         JMP     FOR3
         JMP     FORB
-FOR3:   IXC
+FOR3:   INX
         LAC     FLIM
         DAC     FSTEP
         CAL     EXPR
         DAC     FLIM
 FORB:   CAL     SKSP
-        IXC                     ; the semicolon before the body
+        INX                     ; the semicolon before the body
         DIX     FBODY           ; where the body starts
 
 FORL:   LAC     FLIM            ; continue while limit - current agrees in
@@ -3233,14 +3247,14 @@ SKIPT:  LAC     (TXTP) , X
         TAD     MACHR
                 SKNM                    ; skip when not negative
         RET
-        IXC
+        INX
         JMP     SKIPT
 RESET:  CLA
         DAC     CURS
         LIX     CURS
         LAC     SPC
 CLS:    DAC     (SCRP) , X
-        IXC
+        INX
         SXD     C512
         JMP     CLSD
         JMP     CLS
@@ -3249,9 +3263,12 @@ CLSD:   CLA
         DAC     TMPV
 ; nothing to clear: the class pointers start empty and a block is cleared
 ; when it is carved, so a fresh variable reads as zero by construction
-CLVD:   EI                      ; the keyboard reaches us through irq1
+CLVD:   LAC     TBIT            ; the timer is masked off but still armed: the
+        IMCLR                   ; scroll wait sleeps on it and must not take its
+                                ; vector, which is STOP
+        EI                      ; the keyboard reaches us through irq1
         PSH     IX
-        LIX     NIL
+        CLX
         LAC     (TXTB) , X
         POP     IX
         SKNZ

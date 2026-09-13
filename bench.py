@@ -479,6 +479,20 @@ def console():
     print("labels: %d, none defined twice" % len(seen) if not dup else "")
     assert not dup, "labels defined twice: %s" % sorted(set(dup))
 
+    # A zero divisor cannot be reported in the quotient: every word is a valid
+    # quotient, so the divide says so in L and the operator turns that into ?D.
+    # It used to hand the dividend back -- 5/0 printed 5 -- with no way for the
+    # caller to tell that apart from an answer.
+    m = Machine(load('bin/focal_divzero.bin'))
+    m.reset()
+    st = m.run(limit=20_000_000)
+    rows = [r.rstrip() for r in m.console() if r.strip()]
+    print("divide by zero: %s" % rows[:2])
+    assert st == "halt", "divzero did not halt"
+    assert rows[0] == "PRIMA 14", "a legitimate divide broke: %s" % rows[0]
+    assert rows[1] == "ORA ?D", "a zero divisor was not reported: %s" % rows[1]
+    assert not any("MAI STAMPATA" in r for r in rows), "the error did not stop the line"
+
     # Five samples that nothing used to run, so they rotted unnoticed: if3
     # spent years printing the wrong arm because it used F as a variable, and F
     # is the prefix that starts a function.

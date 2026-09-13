@@ -27,12 +27,11 @@ RESET:  CLA
         JMP     .next
         LAC     (DBUFP) , X
         HOUT
-        IXC
+        INX
         JMP     .out
 .next:  CLA
         HOUT
-        ISZ     IDX
-        NOP
+        INC     IDX
         LAC     IDX
         SAD     NC
         JMP     STOP

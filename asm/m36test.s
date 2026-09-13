@@ -34,8 +34,7 @@ LOOP:   LIX     IDX
         HOUT
         LAC     MREM
         HOUT
-        ISZ     IDX
-        NOP
+        INC     IDX
         LAC     IDX
         SAD     NCASE
         JMP     STOP

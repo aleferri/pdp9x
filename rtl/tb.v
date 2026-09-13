@@ -17,6 +17,7 @@ module tb;
     integer cycles = 0;
     integer i;
     reg [1023:0] prog;
+    integer      cap;
 
     always #5 clk = ~clk;
 
@@ -27,6 +28,9 @@ module tb;
 
     initial begin
         if (!$value$plusargs("prog=%s", prog)) prog = "sieve4.hex";
+        // The cap used to be written into the loop, and 4000000 is short of
+        // what the sieve needs, so the run always reported halted 0.
+        if (!$value$plusargs("cap=%d", cap)) cap = 8000000;
         for (i = 0; i < 131072; i = i + 1) cpu.mem[i] = 18'b0;
         $readmemh(prog, cpu.mem);
         @(negedge clk) rst = 0;
@@ -40,7 +44,7 @@ module tb;
                 $display("%0d %0d %06o %06o %06o %0d %0o %06o",
                          i, cpu.upc, cpu.ir, cpu.ac, cpu.ix, cpu.l, cpu.pc, cpu.ar);
             end
-        while (!halted && cycles < 4000000) begin
+        while (!halted && cycles < cap) begin
             @(posedge clk);
             cycles = cycles + 1;
 

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Check the float routines in asm/fltlib.s against the model in flt.py.
+
+The assembly is driven through the simulator and the result compared with what
+flt.py says, or with the property the routine has to satisfy where a re-modelled
+reference would only restate the implementation.
+"""
+import os, struct, sys, subprocess, re, random
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sim import MEMSZ, W
+from machine import Machine
+import flt
+from fractions import Fraction as Fr
+
+out = subprocess.run(['casmeleon','-lang=../pdp9x.casm','-byteSize=32','ft.s'],
+                     cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)),'asm'), capture_output=True, text=True).stdout
+S = {m.group(1): int(m.group(2))//4 for m in re.finditer(r'(\w+)@(\d+)', out)}
+d = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'asm','ft.bin'),'rb').read()
+
+def run_norm(e, mant):
+    mem=[0]*MEMSZ
+    for i in range(0,len(d),4): mem[i//4]=struct.unpack('>I',d[i:i+4])[0]&W
+    mem[S['FE']]  = e & W
+    mem[S['FMH']] = (mant >> 18) & W
+    mem[S['FML']] = mant & W
+    m=Machine(mem); m.reset(); m.run(limit=300000)
+    return m.m[S['FAH']], m.m[S['FAL']]
+
+# The property, not a re-modelled reference: the working pair stands for
+# m / 2^(9+26) * 2^e, and FNORM must give the normalised pair whose value is
+# that truncated toward zero -- or zero when it underflows.
+def want_value(e, m):
+    return Fr(m, 1 << 35) * Fr(2) ** e
+
+def run_op(entry, a, b):
+    """Run one of the entry points with A and B loaded, and read A back."""
+    mem=[0]*MEMSZ
+    for i in range(0,len(d),4): mem[i//4]=struct.unpack('>I',d[i:i+4])[0]&W
+    mem[S['FAH']], mem[S['FAL']] = a[0] & W, a[1] & W
+    mem[S['FBH']], mem[S['FBL']] = b[0] & W, b[1] & W
+    m=Machine(mem); m.reset(); m.pc = S[entry]
+    m.run(limit=400000)
+    return m.m[S['FAH']], m.m[S['FAL']]
+
+
+def run_unpk(fah, fal):
+    mem=[0]*MEMSZ
+    for i in range(0,len(d),4): mem[i//4]=struct.unpack('>I',d[i:i+4])[0]&W
+    mem[S['FAH']] = fah & W
+    mem[S['FAL']] = fal & W
+    m=Machine(mem); m.reset(); m.run(limit=300000)
+    return m.m[S['FE']], m.m[S['FMH']], m.m[S['FML']]
+
+
+bad = n = 0
+random.seed(3)
+for _ in range(4000):
+    mant = random.randint(-(1 << 34), (1 << 34))
+    e    = random.randint(-200, 200)
+    n += 1
+    got = run_norm(e, mant)
+    v = want_value(e, mant)
+    gv = flt.value(got)
+    if v == 0:
+        ok = got == flt.ZERO
+    else:
+        # Dropping the low bits of a two's complement value truncates toward
+        # minus infinity, not toward zero -- which is what masking does, and
+        # what the model does too.  So the property is one ulp and normalised,
+        # not a direction.
+        ok = abs(v - gv) <= abs(v) * Fr(1, 1 << 25)
+        if ok and got != flt.ZERO:
+            _, m2 = flt.unpack(*got)
+            ok = (flt.MSIGN >> 1) <= abs(m2) <= flt.MSIGN     # normalised
+    if not ok:
+        bad += 1
+        if bad <= 5:
+            print("  e=%d m=%d -> %s, vale %.6g atteso %.6g" % (e, mant, got, float(gv), float(v)))
+print("FNORM su valori non normalizzati: %d casi, %d sbagliati" % (n, bad))
+
+if bad:
+    sys.exit(1)
+
+
+# FADD and FSUB against the model, which is itself checked against exact
+# rationals.  The inputs are built by dividing integers so that they are
+# ordinary floats rather than round numbers.
+def rnd_float():
+    x = Fr(random.randint(-10 ** 7, 10 ** 7), random.randint(1, 10 ** 4))
+    return flt.div(flt.from_int(x.numerator), flt.from_int(x.denominator))
+
+
+for name, entry, op in (("FADD", "FTADD", flt.add), ("FSUB", "FTSUB", flt.sub),
+                        ("FMUL", "FTMUL", flt.mul),
+                        ("FDIV", "FTDIV", flt.div)):
+    bad = n = 0
+    random.seed(11)
+    cases = [(rnd_float(), rnd_float()) for _ in range(1500)]
+    if name == "FDIV":
+        cases = [(a, b) for a, b in cases if not flt.is_zero(b)]
+    cases += [(flt.ZERO, flt.from_int(5)), (flt.from_int(5), flt.ZERO),
+              (flt.ZERO, flt.ZERO), (flt.from_int(7), flt.from_int(7)),
+              (flt.from_int(7), flt.from_int(-7)),
+              (flt.from_int(10 ** 7), flt.div(flt.from_int(1), flt.from_int(10 ** 6)))]
+    if name == "FDIV":
+        cases = [(a, b) for a, b in cases if not flt.is_zero(b)]
+        cases += [(flt.from_int(1), flt.from_int(1)), (flt.from_int(-6), flt.from_int(3)),
+                  (flt.from_int(1), flt.from_int(3))]
+    for a, b in cases:
+        n += 1
+        got = run_op(entry, a, b)
+        want = op(a, b)
+        if got != want:
+            bad += 1
+            if bad <= 4:
+                print("  %s(%.8g, %.8g) -> %.8g atteso %.8g" %
+                      (name, float(flt.value(a)), float(flt.value(b)),
+                       float(flt.value(got)), float(flt.value(want))))
+    print("%s: %d casi, %d differenti" % (name, n, bad))
+    if bad:
+        sys.exit(1)
+
+
+# A zero divisor: no pair can stand for "no answer" when every pair is a valid
+# quotient, so FDIV says so in L, the same way the integer divide does.
+mem = [0] * MEMSZ
+for i in range(0, len(d), 4):
+    mem[i // 4] = struct.unpack('>I', d[i:i + 4])[0] & W
+a = flt.from_int(5)
+mem[S['FAH']], mem[S['FAL']] = a
+mem[S['FBH']], mem[S['FBL']] = flt.ZERO
+m = Machine(mem)
+m.reset()
+m.pc = S['FTDIV']
+m.run(limit=400000)
+if m.l != 1 or (m.m[S['FAH']], m.m[S['FAL']]) != flt.ZERO:
+    print("  un divisore nullo non e' stato segnalato: L=%d, %s" %
+          (m.l, (m.m[S['FAH']], m.m[S['FAL']])))
+    sys.exit(1)
+print("divisore nullo: segnalato in L")

@@ -9,12 +9,15 @@
     X;
 }
 
-// bit position of each register inside the G3 stack mask
+// bit position of each register inside the G3 stack mask.  L sits above AC
+// rather than beside PC: it used to ride in bit 17 of the pushed PC, which
+// filled that word exactly, and it is a register of its own now.
 .set SReg {
     SP;
-    LPC;
+    PC;
     IX;
     AC;
+    L;
 }
 
 .inline MR
@@ -363,6 +366,27 @@
     .out [ .expr MR(7, 1, 1, 1, a) ];
 }
 
+// ---- opcode 10: increment or decrement a cell, with or without the skip ----
+.opcode INC {{ a }}
+.with ( a : Ints ) -> {
+    .out [ .expr JC(10, 0, 0, a) ];
+}
+
+.opcode ISZ {{ a }}
+.with ( a : Ints ) -> {
+    .out [ .expr JC(10, 0, 1, a) ];
+}
+
+.opcode DEC {{ a }}
+.with ( a : Ints ) -> {
+    .out [ .expr JC(10, 1, 0, a) ];
+}
+
+.opcode DSZ {{ a }}
+.with ( a : Ints ) -> {
+    .out [ .expr JC(10, 1, 1, a) ];
+}
+
 .opcode CAL {{ a }}
 .with ( a : Ints ) -> {
     .out [ .expr JPC(8, a, .addr) ];
@@ -401,46 +425,6 @@
 .opcode JMP {{ ( a ) , x }}
 .with ( a : Ints, x : XReg ) -> {
     .out [ .expr JC(9, 1, 1, a) ];
-}
-
-.opcode ISZ {{ a }}
-.with ( a : Ints ) -> {
-    .out [ .expr JC(10, 0, 0, a) ];
-}
-
-.opcode ISZ {{ a , x }}
-.with ( a : Ints, x : XReg ) -> {
-    .out [ .expr JC(10, 0, 1, a) ];
-}
-
-.opcode ISZ {{ ( a ) }}
-.with ( a : Ints ) -> {
-    .out [ .expr JC(10, 1, 0, a) ];
-}
-
-.opcode ISZ {{ ( a ) , x }}
-.with ( a : Ints, x : XReg ) -> {
-    .out [ .expr JC(10, 1, 1, a) ];
-}
-
-.opcode DSZ {{ a }}
-.with ( a : Ints ) -> {
-    .out [ .expr JC(11, 0, 0, a) ];
-}
-
-.opcode DSZ {{ a , x }}
-.with ( a : Ints, x : XReg ) -> {
-    .out [ .expr JC(11, 0, 1, a) ];
-}
-
-.opcode DSZ {{ ( a ) }}
-.with ( a : Ints ) -> {
-    .out [ .expr JC(11, 1, 0, a) ];
-}
-
-.opcode DSZ {{ ( a ) , x }}
-.with ( a : Ints, x : XReg ) -> {
-    .out [ .expr JC(11, 1, 1, a) ];
 }
 
 // ---- IOT ----
@@ -566,55 +550,91 @@
     .out [ 0x3AB04 ];
 }
 
-// ---- OPR group 1: AC / L ----
-.opcode CLA {{ }}
+// ---- opcode 13: extended arithmetic element ----
+.opcode SKEAE {{ }}
 .with ( ) -> {
-    .out [ 0x3C800 ];
+    .out [ 0x34080 ];
 }
 
-.opcode CLL {{ }}
+// ---- OPR group 0: a register, the link, and halt ----
+.opcode CLA {{ }}
 .with ( ) -> {
     .out [ 0x3C400 ];
 }
 
-.opcode CMA {{ }}
+.opcode CLX {{ }}
+.with ( ) -> {
+    .out [ 0x3CC00 ];
+}
+
+.opcode CLL {{ }}
 .with ( ) -> {
     .out [ 0x3C200 ];
 }
 
-.opcode CML {{ }}
+.opcode CMA {{ }}
 .with ( ) -> {
     .out [ 0x3C100 ];
 }
 
-.opcode RLA {{ }}
+.opcode CMX {{ }}
+.with ( ) -> {
+    .out [ 0x3C900 ];
+}
+
+.opcode CML {{ }}
 .with ( ) -> {
     .out [ 0x3C080 ];
 }
 
-.opcode RRA {{ }}
+.opcode RAL {{ }}
 .with ( ) -> {
     .out [ 0x3C040 ];
 }
 
-.opcode SHA {{ }}
+.opcode RXL {{ }}
+.with ( ) -> {
+    .out [ 0x3C840 ];
+}
+
+.opcode RAR {{ }}
 .with ( ) -> {
     .out [ 0x3C020 ];
 }
 
-.opcode SRA {{ }}
+.opcode RXR {{ }}
+.with ( ) -> {
+    .out [ 0x3C820 ];
+}
+
+.opcode SHA {{ }}
 .with ( ) -> {
     .out [ 0x3C010 ];
 }
 
-.opcode IAC {{ }}
+.opcode SHX {{ }}
+.with ( ) -> {
+    .out [ 0x3C810 ];
+}
+
+.opcode SRA {{ }}
 .with ( ) -> {
     .out [ 0x3C008 ];
 }
 
-.opcode IXC {{ }}
+.opcode SRX {{ }}
+.with ( ) -> {
+    .out [ 0x3C808 ];
+}
+
+.opcode IAC {{ }}
 .with ( ) -> {
     .out [ 0x3C004 ];
+}
+
+.opcode INX {{ }}
+.with ( ) -> {
+    .out [ 0x3C804 ];
 }
 
 .opcode HLT {{ }}
@@ -629,47 +649,57 @@
 
 .opcode CLC {{ }}
 .with ( ) -> {
-    .out [ 0x3CA00 ];
+    .out [ 0x3C500 ];
 }
 
 .opcode STL {{ }}
 .with ( ) -> {
-    .out [ 0x3C500 ];
+    .out [ 0x3C280 ];
 }
 
 .opcode CLAL {{ }}
 .with ( ) -> {
-    .out [ 0x3CC00 ];
+    .out [ 0x3C600 ];
 }
 
 .opcode CIA {{ }}
 .with ( ) -> {
-    .out [ 0x3C208 ];
+    .out [ 0x3C104 ];
 }
 
 .opcode LSR {{ }}
 .with ( ) -> {
-    .out [ 0x3C440 ];
+    .out [ 0x3C220 ];
 }
 
 .opcode LSL {{ }}
 .with ( ) -> {
-    .out [ 0x3C480 ];
+    .out [ 0x3C240 ];
 }
 
 .opcode GLK {{ }}
 .with ( ) -> {
-    .out [ 0x3C880 ];
+    .out [ 0x3C440 ];
 }
 
 .opcode ONEA {{ }}
 .with ( ) -> {
-    .out [ 0x3C808 ];
+    .out [ 0x3C404 ];
+}
+
+.opcode IXC {{ }}
+.with ( ) -> {
+    .out [ 0x3C804 ];
 }
 
 .opcode ONEX {{ }}
 .with ( ) -> {
-    .out [ 0x3C804 ];
+    .out [ 0x3CC04 ];
+}
+
+.opcode CIX {{ }}
+.with ( ) -> {
+    .out [ 0x3C904 ];
 }
 
 // ---- OPR group 2: skips.  bit11 = invert, bits 2:0 = I,L,Z ----
@@ -784,6 +814,11 @@
     .out [ .expr G3(0, 0, ( 1 << r0 ) + ( 1 << r1 ) + ( 1 << r2 ) + ( 1 << r3 )) ];
 }
 
+.opcode PSH {{ r0 , r1 , r2 , r3 , r4 }}
+.with ( r0 : SReg, r1 : SReg, r2 : SReg, r3 : SReg, r4 : SReg ) -> {
+    .out [ .expr G3(0, 0, ( 1 << r0 ) + ( 1 << r1 ) + ( 1 << r2 ) + ( 1 << r3 ) + ( 1 << r4 )) ];
+}
+
 .opcode POP {{ r0 }}
 .with ( r0 : SReg ) -> {
     .out [ .expr G3(1, 0, ( 1 << r0 )) ];
@@ -802,6 +837,11 @@
 .opcode POP {{ r0 , r1 , r2 , r3 }}
 .with ( r0 : SReg, r1 : SReg, r2 : SReg, r3 : SReg ) -> {
     .out [ .expr G3(1, 0, ( 1 << r0 ) + ( 1 << r1 ) + ( 1 << r2 ) + ( 1 << r3 )) ];
+}
+
+.opcode POP {{ r0 , r1 , r2 , r3 , r4 }}
+.with ( r0 : SReg, r1 : SReg, r2 : SReg, r3 : SReg, r4 : SReg ) -> {
+    .out [ .expr G3(1, 0, ( 1 << r0 ) + ( 1 << r1 ) + ( 1 << r2 ) + ( 1 << r3 ) + ( 1 << r4 )) ];
 }
 
 .opcode RET {{ }}
