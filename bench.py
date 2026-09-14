@@ -468,8 +468,12 @@ def console():
     # them.  That silently aliased two scratch cells into one, and kept a
     # byte-identical second copy of ISQRT that an edit to the first would never
     # have reached.
+    # fltlib.s is checked here as well, because it is tested on its own against
+    # arithlib and a name it shares with focal.s would not show there -- three
+    # of its constants did collide, and the float printing's exponents went
+    # wrong in a way that took a while to attribute.
     seen, dup = set(), []
-    for src in ('asm/focal.s', 'asm/arithlib.s'):
+    for src in ('asm/focal.s', 'asm/arithlib.s', 'asm/fltlib.s'):
         for line in open(src):
             m = re.match(r'([A-Za-z_][A-Za-z0-9_]*):', line)
             if m:

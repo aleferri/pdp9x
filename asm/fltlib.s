@@ -49,10 +49,10 @@ FNEMIN: .dd    256
 FCNT:   .dd    0                ; how far the smaller operand has to come down
 FN37:   .dd   -37               ; past which it vanishes under the larger
 C9:     .dd    9
-C27:    .dd    27
-C26:    .dd    26
+FC27:    .dd    27
+FC26:    .dd    26
 C36:    .dd    36
-C2:     .dd    2
+FC2:     .dd    2
 XE:     .dd    0                ; an extended value: exponent and 36-bit magnitude
 XMH:    .dd    0
 XML:    .dd    0
@@ -415,7 +415,7 @@ FMUL:   LAC     FAH
         DAC     PH
         DAC     PM
         DAC     PL
-        LAC     C27
+        LAC     FC27
         DAC     FCNT
 .loop:  CLL                     ; the accumulator doubles
         LAC     PL
@@ -605,7 +605,7 @@ FDIV:   LAC     FBH
         LAC     PL
         IAC
         DAC     PL
-.frac:  LAC     C26
+.frac:  LAC     FC26
         DAC     FCNT
 .loop:  CLL                     ; the quotient doubles
         LAC     PL
@@ -744,16 +744,21 @@ XMUL:   CLA
         SKNZ
         JMP     .done
         JMP     .loop
-.done:  LAC     PX              ; the top thirty-six bits of a seventy-bit
-        DAC     XMH             ; product.  Two bits below them are dropped that
-        LAC     PH              ; the model keeps, so XNORM shifts zeros into
-        DAC     XML             ; their place: the results agree with the model
-        LAC     XE              ; to within a couple of units in the last bits
-        TAD     YE              ; and not exactly.  Taking those two first, by
-        IAC                     ; shifting the accumulator up before extracting,
-        DAC     XE              ; is the fix; the attempt at it made the
-                                ; exponents wrong as well, so it was taken back
-                                ; out rather than shipped worse.
+.done:  LAC     PX              ; The top thirty-six bits of a seventy-bit
+        DAC     XMH             ; product.  They sit two places above where the
+        LAC     PH              ; model truncates, so XNORM shifts zeros into
+        DAC     XML             ; two bits the model keeps and the mantissas
+        LAC     XE              ; come out a couple of units short.
+        TAD     YE              ;
+        IAC                     ; Taking up the accumulator's two free top
+        DAC     XE              ; places first is the obvious fix and does not
+                                ; work: the results come out about thirty-two
+                                ; times too small, which is not the factor of
+                                ; four a two-place slip would give, so something
+                                ; else is wrong with it too.  The accumulator
+                                ; itself is exact -- 0.5 squared gives 2^68 to
+                                ; the bit -- so the fault is in the extraction.
+                                ; Left as it is rather than shipped worse.
         JMP     XNORM
 
 ; XNORM: shift the extended magnitude until its top bit sits at 34.
