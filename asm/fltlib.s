@@ -60,7 +60,8 @@ YE:     .dd    0
 YMH:    .dd    0
 YML:    .dd    0
 PX:     .dd    0                ; the fourth accumulator word XMUL needs
-XTOP:   .dd    0x10000          ; bit 34 of the pair is bit 16 of the high word
+XTOP:   .dd    0x10000
+XM17:   .dd    0x1FFFF          ; the high word without its top bit          ; bit 34 of the pair is bit 16 of the high word
 FSGN:   .dd    0                ; the product's sign, counted not xored
 PH:     .dd    0                ; the 54-bit product, three words
 PM:     .dd    0
@@ -744,21 +745,35 @@ XMUL:   CLA
         SKNZ
         JMP     .done
         JMP     .loop
-.done:  LAC     PX              ; The top thirty-six bits of a seventy-bit
-        DAC     XMH             ; product.  They sit two places above where the
-        LAC     PH              ; model truncates, so XNORM shifts zeros into
-        DAC     XML             ; two bits the model keeps and the mantissas
-        LAC     XE              ; come out a couple of units short.
-        TAD     YE              ;
-        IAC                     ; Taking up the accumulator's two free top
-        DAC     XE              ; places first is the obvious fix and does not
-                                ; work: the results come out about thirty-two
-                                ; times too small, which is not the factor of
-                                ; four a two-place slip would give, so something
-                                ; else is wrong with it too.  The accumulator
-                                ; itself is exact -- 0.5 squared gives 2^68 to
-                                ; the bit -- so the fault is in the extraction.
-                                ; Left as it is rather than shipped worse.
+.done:  LAC     FC2             ; the accumulator's two free top places are
+        DAC     FCNT            ; taken up first, so that the thirty-six bits
+.up2:   CLL                     ; read out are the ones the model truncates at
+        LAC     PL              ; rather than two above them
+        RAL
+        DAC     PL
+        LAC     PM
+        RAL
+        DAC     PM
+        LAC     PH
+        RAL
+        DAC     PH
+        LAC     PX
+        RAL
+        DAC     PX
+        LAC     FCNT
+        TAD     MONE
+        DAC     FCNT
+        SKNZ
+        JMP     .take
+        JMP     .up2
+.take:  LAC     PX
+        DAC     XMH
+        LAC     PH
+        DAC     XML
+        LAC     XE
+        TAD     YE
+        TAD     MONE
+        DAC     XE
         JMP     XNORM
 
 ; XNORM: shift the extended magnitude until its top bit sits at 34.
@@ -769,7 +784,25 @@ XNORM:  LAC     XMH
 .low:   LAC     XML
         SKNZ
         RET                     ; zero stays zero
-.test:  LAC     XMH
+.test:  LAC     XMH             ; above 2^35 it has to come down, which the
+        SKM                     ; first version of this could not do at all:
+        JMP     .notbig         ; reading two bits lower made that reachable and
+        CLL                     ; the results came out wild
+        LAC     XMH
+        RAR
+        LAC     XML
+        RAR
+        DAC     XML
+        LAC     XMH
+        RAR
+        AND     XM17
+        DAC     XMH
+        LAC     XE
+        IAC
+        DAC     XE
+        JMP     XNORM
+.notbig:
+        LAC     XMH
         AND     XTOP            ; bit 34, the place the top bit belongs
         SKNZ
         JMP     .up

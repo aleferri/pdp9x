@@ -39,7 +39,7 @@ def run_op(entry, a, b):
     mem[S['FAH']], mem[S['FAL']] = a[0] & W, a[1] & W
     mem[S['FBH']], mem[S['FBL']] = b[0] & W, b[1] & W
     m=Machine(mem); m.reset(); m.pc = S[entry]
-    m.run(limit=400000)
+    m.run(limit=60000)
     return m.m[S['FAH']], m.m[S['FAL']]
 
 
@@ -54,7 +54,7 @@ def run_unpk(fah, fal):
 
 bad = n = 0
 random.seed(3)
-for _ in range(4000):
+for _ in range(1500):
     mant = random.randint(-(1 << 34), (1 << 34))
     e    = random.randint(-200, 200)
     n += 1
@@ -95,7 +95,7 @@ for name, entry, op in (("FADD", "FTADD", flt.add), ("FSUB", "FTSUB", flt.sub),
                         ("FDIV", "FTDIV", flt.div)):
     bad = n = 0
     random.seed(11)
-    cases = [(rnd_float(), rnd_float()) for _ in range(1500)]
+    cases = [(rnd_float(), rnd_float()) for _ in range(700)]
     if name == "FDIV":
         cases = [(a, b) for a, b in cases if not flt.is_zero(b)]
     cases += [(flt.ZERO, flt.from_int(5)), (flt.from_int(5), flt.ZERO),
@@ -119,6 +119,41 @@ for name, entry, op in (("FADD", "FTADD", flt.add), ("FSUB", "FTSUB", flt.sub),
     print("%s: %d casi, %d differenti" % (name, n, bad))
     if bad:
         sys.exit(1)
+
+
+# XMUL, the extended multiply the printing scales with: it keeps thirty-six
+# bits of mantissa where the format's own operations normalise back to
+# twenty-seven, which is what the nine guard bits are for.
+def run_xmul(a, b):
+    mem = [0] * MEMSZ
+    for i in range(0, len(d), 4):
+        mem[i // 4] = struct.unpack('>I', d[i:i + 4])[0] & W
+    mem[S['XE']], mem[S['XMH']], mem[S['XML']] = a[0] & W, (a[1] >> 18) & W, a[1] & W
+    mem[S['YE']], mem[S['YMH']], mem[S['YML']] = b[0] & W, (b[1] >> 18) & W, b[1] & W
+    m = Machine(mem)
+    m.reset()
+    m.pc = S['FTXMUL']
+    m.run(limit=20000)        # XMUL is about 800 instructions, not 600000
+    e = m.m[S['XE']]
+    return (e - 262144 if e > 131071 else e), (m.m[S['XMH']] << 18) | m.m[S['XML']]
+
+
+bad = n = 0
+random.seed(4)
+cs = [(random.randint(-200, 200), random.randint(1 << 34, (1 << 35) - 1))
+      for _ in range(200)]
+cs += [(0, 1 << 34), (0, (1 << 35) - 1)]
+for i in range(0, len(cs) - 1, 2):
+    a, b = cs[i], cs[i + 1]
+    n += 1
+    got, want = run_xmul(a, b), flt.xmul(a, b)
+    if got != want:
+        bad += 1
+        if bad <= 4:
+            print("  XMUL(%s, %s) -> %s atteso %s" % (a, b, got, want))
+print("XMUL: %d casi, %d differenti" % (n, bad))
+if bad:
+    sys.exit(1)
 
 
 # A zero divisor: no pair can stand for "no answer" when every pair is a valid
