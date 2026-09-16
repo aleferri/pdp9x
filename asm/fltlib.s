@@ -61,7 +61,14 @@ YMH:    .dd    0
 YML:    .dd    0
 PX:     .dd    0                ; the fourth accumulator word XMUL needs
 XTOP:   .dd    0x10000
-XM17:   .dd    0x1FFFF          ; the high word without its top bit          ; bit 34 of the pair is bit 16 of the high word
+XM17:   .dd    0x1FFFF          ; the high word without its top bit
+FJ:     .dd    0                ; the power of ten to scale by, signed
+FJNEG:  .dd    0                ; and whether it was negative
+FJP:    .dd    0                ; the power being tried
+FJI:    .dd    0                ; its index, 2^FJI = FJP
+FC64:   .dd    64
+FC6:    .dd    6
+FP10P:  .dd    FP10             ; the table lives with the code, not the cells          ; bit 34 of the pair is bit 16 of the high word
 FSGN:   .dd    0                ; the product's sign, counted not xored
 PH:     .dd    0                ; the 54-bit product, three words
 PM:     .dd    0
@@ -818,3 +825,69 @@ XNORM:  LAC     XMH
         TAD     MONE
         DAC     XE
         JMP     XNORM
+
+; FSCALE: the extended value in XE, XMH, XML times ten to the FJ, which is
+;         signed.  The table holds 10^0 then 10^(2^i) and its reciprocal in
+;         pairs, so an index is a power and a sign, and the decomposition is
+;         seven multiplies at worst.
+;
+; A single table of every power would be one rounding instead of seven, which
+; is the condition Steele and White's bound is stated under -- but that is 155
+; entries of three words against the 588 free in this page.  Seven digits need
+; about 24 bits and the extended mantissa carries 36, so the slack pays for the
+; roundings; the check against Dragon4 is what says so.
+FSCALE: LAC     FJ
+        SKNZ
+        RET                     ; nothing to do
+        SKM
+        JMP     .pos
+        CIA                     ; work with the magnitude, remember the sign
+        DAC     FJ
+        CLA
+        IAC
+        DAC     FJNEG
+        JMP     .start
+.pos:   CLA
+        DAC     FJNEG
+.start: LAC     FC64            ; from the largest power down
+        DAC     FJP
+        LAC     FC6
+        DAC     FJI
+.step:  LAC     FJP             ; while the power still fits in what is left
+        CIA
+        TAD     FJ
+        SKM                     ; negative means it does not fit
+        JMP     .apply
+        JMP     .next
+.apply: LAC     FJP             ; take it off and multiply by that entry
+        CIA
+        TAD     FJ
+        DAC     FJ
+        LAC     FJI             ; index = 1 + 2i + sign, three words each.
+        SHA                     ; SHA and not RAL: RAL brings the link in at the
+        TAD     ONE             ; bottom, and the link is whatever the last add
+        TAD     FJNEG           ; left there
+        DAC     FT
+        SHA                     ; times three
+        TAD     FT
+        DAC     FT
+        LIX     FT
+        LAC     (FP10P) , X
+        DAC     YE
+        INX
+        LAC     (FP10P) , X
+        DAC     YMH
+        INX
+        LAC     (FP10P) , X
+        DAC     YML
+        CAL     XMUL
+        JMP     .step
+.next:  LAC     FJI
+        SKNZ
+        RET                     ; the units power was the last
+        TAD     MONE
+        DAC     FJI
+        LAC     FJP             ; and the power halves with it
+        SRA
+        DAC     FJP
+        JMP     .step

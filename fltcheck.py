@@ -12,6 +12,8 @@ from machine import Machine
 import flt
 from fractions import Fraction as Fr
 
+flt.POW10 = flt._exact_pow10()   # flt.py builds it in its own main, not on import
+
 out = subprocess.run(['casmeleon','-lang=../pdp9x.casm','-byteSize=32','ft.s'],
                      cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)),'asm'), capture_output=True, text=True).stdout
 S = {m.group(1): int(m.group(2))//4 for m in re.finditer(r'(\w+)@(\d+)', out)}
@@ -152,6 +154,39 @@ for i in range(0, len(cs) - 1, 2):
         if bad <= 4:
             print("  XMUL(%s, %s) -> %s atteso %s" % (a, b, got, want))
 print("XMUL: %d casi, %d differenti" % (n, bad))
+if bad:
+    sys.exit(1)
+
+
+# FSCALE: the same value times ten to a signed power, decomposed over the
+# table.  Seven multiplies at worst, and the slack in the extended mantissa is
+# what pays for the seven roundings.
+def run_scale(x, j):
+    mem = [0] * MEMSZ
+    for i in range(0, len(d), 4):
+        mem[i // 4] = struct.unpack('>I', d[i:i + 4])[0] & W
+    mem[S['XE']], mem[S['XMH']], mem[S['XML']] = x[0] & W, (x[1] >> 18) & W, x[1] & W
+    mem[S['FJ']] = j & W
+    m = Machine(mem)
+    m.reset()
+    m.pc = S['FTSCAL']
+    m.run(limit=40000)
+    e = m.m[S['XE']]
+    return (e - 262144 if e > 131071 else e), (m.m[S['XMH']] << 18) | m.m[S['XML']]
+
+
+bad = n = 0
+random.seed(9)
+for _ in range(150):
+    x = (random.randint(-60, 60), random.randint(1 << 34, (1 << 35) - 1))
+    j = random.randint(-77, 77)
+    n += 1
+    got, want = run_scale(x, j), flt.scale10(x, j)
+    if got != want:
+        bad += 1
+        if bad <= 4:
+            print("  FSCALE(%s, %d) -> %s atteso %s" % (x, j, got, want))
+print("FSCALE: %d casi, %d differenti" % (n, bad))
 if bad:
     sys.exit(1)
 
