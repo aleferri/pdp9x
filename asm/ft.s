@@ -20,3 +20,5 @@ FTXMUL: CAL     XMUL
         HLT
 FTSCAL: CAL     FSCALE
         HLT
+FTPRN:  CAL     FPRINT
+        HLT

@@ -68,7 +68,17 @@ FJP:    .dd    0                ; the power being tried
 FJI:    .dd    0                ; its index, 2^FJI = FJP
 FC64:   .dd    64
 FC6:    .dd    6
-FP10P:  .dd    FP10             ; the table lives with the code, not the cells          ; bit 34 of the pair is bit 16 of the high word
+FP10P:  .dd    FP10             ; the table lives with the code, not the cells
+FK:     .dd    0                ; the decimal exponent
+FC59:   .dd    59               ; 59/196 is log10(2) to one part in a hundred
+FC196:  .dd    196              ; thousand, and e*59 stays inside a word
+FC7:    .dd    7
+FKNEG:  .dd    0
+FC35:   .dd    35
+FE6H:   .dd    3                ; a million, as a thirty-six bit pair
+FE6L:   .dd    213568
+FE7H:   .dd    38               ; and ten million
+FE7L:   .dd    38528          ; bit 34 of the pair is bit 16 of the high word
 FSGN:   .dd    0                ; the product's sign, counted not xored
 PH:     .dd    0                ; the 54-bit product, three words
 PM:     .dd    0
@@ -891,3 +901,168 @@ FSCALE: LAC     FJ
         SRA
         DAC     FJP
         JMP     .step
+
+;;; NOT WORKING YET.  It assembles, and the routines under it are exact, but
+;;; the correction loop does not settle: on the pass that returns, FCNT comes
+;;; out as 35 minus the *unscaled* exponent, so the value being measured is not
+;;; the scaled one.  The restore-and-retry path is the place to look -- it puts
+;;; XE, XMH and XML back and jumps to .try, and something there is leaving the
+;;; state of the wrong attempt behind.  Printing 1 gives a mantissa that has not
+;;; come down to an integer at all.
+;;;
+; FPRINT: FAH, FAL -> the seven digit integer in XMH, XML, its decimal exponent
+;         in FK, and FSGN set when the value was negative.  The value stands
+;         for 0.<digits> times ten to the FK.
+;
+; The decimal exponent is computed from the binary one rather than searched
+; for: the value lies in [2^(e-1), 2^e), so its decimal exponent is one of two,
+; and one comparison settles which.  59/196 approximates log10(2) to 1e-5 and
+; keeps the product inside a word for every exponent the format has.
+FPRINT: CLA
+        DAC     FSGN
+        LAC     FAH
+        SKNZ
+        JMP     .zmaybe
+        JMP     .live
+.zmaybe:
+        LAC     FAL
+        SKNZ
+        JMP     .zero
+.live:  CAL     FUNPK           ; FE and the pair, the pair scaled by 2^9
+        LAC     FMH
+        SKM
+        JMP     .pos
+        CAL     FNEGM
+        CLA
+        IAC
+        DAC     FSGN
+.pos:   LAC     FMH             ; into the extended form printing carries
+        DAC     XMH
+        LAC     FML
+        DAC     XML
+        LAC     FE
+        DAC     XE
+        LAC     FE              ; k = e*59/196 + 1.  MUL and DIV are unsigned,
+        SKM                     ; so the sign is taken off and put back; the
+        JMP     .kpos           ; rounding that costs is what the loop corrects
+        CIA
+        DAC     M1
+        CLA
+        IAC
+        DAC     FKNEG
+        JMP     .kmul
+.kpos:  DAC     M1
+        CLA
+        DAC     FKNEG
+.kmul:  LAC     FC59
+        DAC     M2
+        CAL     MUL
+        DAC     M1
+        LAC     FC196
+        DAC     M2
+        CAL     DIV
+        DAC     FK
+        LAC     FKNEG
+        SKNZ
+        JMP     .kdone
+        LAC     FK
+        CIA
+        DAC     FK
+.kdone: LAC     FK
+        IAC
+        DAC     FK
+.try:   LAC     XE              ; keep the unscaled value to start each attempt
+        DAC     FSE
+        LAC     XMH
+        DAC     FSH
+        LAC     XML
+        DAC     FSL
+        LAC     FK              ; scale by ten to the seven minus k
+        CIA
+        TAD     FC7
+        DAC     FJ
+        CAL     FSCALE
+        LAC     FC35            ; and bring the mantissa down to an integer
+        CIA
+        TAD     XE
+        CIA
+        DAC     FCNT
+        SKM
+        JMP     .down
+        JMP     .big
+.down:  LAC     FCNT
+        SKNZ
+        JMP     .cmp
+.dloop: CAL     XSHR
+        LAC     FCNT
+        TAD     MONE
+        DAC     FCNT
+        SKNZ
+        JMP     .cmp
+        JMP     .dloop
+.big:   CLA                     ; the exponent ran past the pair: too large
+        DAC     XMH
+        DAC     XML
+.cmp:   LAC     XMH             ; below a million?
+        CIA
+        TAD     FE6H
+        SKNZ
+        JMP     .lowword
+        SKM
+        JMP     .toosmall
+        JMP     .hicheck
+.lowword:
+        LAC     XML
+        CIA
+        TAD     FE6L
+        SKM
+        JMP     .hicheck
+        SKNZ
+        JMP     .hicheck
+        JMP     .toosmall
+.hicheck:
+        LAC     XMH             ; ten million or more?
+        CIA
+        TAD     FE7H
+        SKM
+        JMP     .toobig
+        SKNZ
+        JMP     .done
+        JMP     .done
+.toosmall:
+        LAC     FK
+        TAD     MONE
+        DAC     FK
+        JMP     .restore
+.toobig:
+        LAC     FK
+        IAC
+        DAC     FK
+.restore:
+        LAC     FSE             ; put the unscaled value back and try again
+        DAC     XE
+        LAC     FSH
+        DAC     XMH
+        LAC     FSL
+        DAC     XML
+        JMP     .try
+.done:  RET
+.zero:  CLA
+        DAC     XMH
+        DAC     XML
+        IAC
+        DAC     FK
+        RET
+
+; XSHR: the extended pair halves, unsigned -- it holds a magnitude here.
+XSHR:   CLL
+        LAC     XMH
+        RAR
+        LAC     XML
+        RAR
+        DAC     XML
+        CLL
+        LAC     XMH
+        RAR
+        DAC     XMH
+        RET
