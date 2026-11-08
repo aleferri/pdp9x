@@ -902,18 +902,6 @@ FSCALE: LAC     FJ
         DAC     FJP
         JMP     .step
 
-;;; ALMOST.  241 of 250 values across the whole exponent range now agree with
-;;; the model exactly.  The nine that do not share one shape: the integer comes
-;;; back as the model's divided by ten, with the decimal exponent one too high
-;;; -- so a six digit value is being accepted where the loop should have seen
-;;; it was below a million and come down one more.
-;;;
-;;; They all halt, so it is not the loop failing to settle, and the comparison
-;;; against a million reads correctly when worked through by hand for the
-;;; failing numbers.  Which leaves the possibility that the value compared is
-;;; not the value returned -- that the shift count is one out on these, so that
-;;; .cmp sees twice what comes back.  That is the next thing to instrument.
-;;;
 ; FPRINT: FAH, FAL -> the seven digit integer in XMH, XML, its decimal exponent
 ;         in FK, and FSGN set when the value was negative.  The value stands
 ;         for 0.<digits> times ten to the FK.
@@ -1015,15 +1003,15 @@ FPRINT: CLA
         SKM
         JMP     .toosmall
         JMP     .hicheck
-.lowword:
-        LAC     XML             ; FE6L - XML, three ways: below, equal, above
-        CIA
-        TAD     FE6L
-        SKM
-        JMP     .lowz           ; zero or positive
-        JMP     .hicheck        ; negative: the value is above a million
-.lowz:  SKNZ
-        JMP     .hicheck        ; exactly a million, which is in range
+.lowword:                       ; The low words are eighteen bit quantities and
+        CLL                     ; their difference does not fit eighteen bits
+        LAC     XML             ; with a sign: 213568 - 66859 is 146709, which
+        CIA                     ; reads as negative and sent a value below a
+        TAD     FE6L            ; million through as though it were above.  The
+        SKNZ                    ; carry is the unsigned answer and the sign is
+        JMP     .hicheck        ; not, so L decides: set means FE6L >= XML.
+        SKL
+        JMP     .hicheck        ; clear: XML is the larger, so n is above
         JMP     .toosmall
 .hicheck:
         LAC     XMH             ; ten million or more?
@@ -1034,14 +1022,15 @@ FPRINT: CLA
         SKM
         JMP     .done
         JMP     .toobig
-.hilow: LAC     XML
+.hilow: CLL                     ; the same, against ten million
+        LAC     XML
         CIA
         TAD     FE7L
-        SKM
-        JMP     .done
         SKNZ
-        JMP     .toobig
-        JMP     .toobig
+        JMP     .toobig         ; exactly ten million is out of range
+        SKL
+        JMP     .toobig         ; clear: XML is the larger
+        JMP     .done
 .toosmall:
         LAC     FK
         TAD     MONE

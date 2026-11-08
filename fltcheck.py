@@ -191,6 +191,42 @@ if bad:
     sys.exit(1)
 
 
+# FPRINT: the whole of printing -- the decimal exponent from the binary one,
+# the scale, the integer, and the correction when the estimate is one out.
+def run_print(v):
+    mem = [0] * MEMSZ
+    for i in range(0, len(d), 4):
+        mem[i // 4] = struct.unpack('>I', d[i:i + 4])[0] & W
+    mem[S['FAH']], mem[S['FAL']] = v
+    m = Machine(mem)
+    m.reset()
+    m.pc = S['FTPRN']
+    m.run(limit=200000)
+    k = m.m[S['FK']]
+    return ((m.m[S['XMH']] << 18) | m.m[S['XML']]), (k - 262144 if k > 131071 else k), \
+        bool(m.m[S['FSGN']])
+
+
+bad = n = 0
+random.seed(13)
+for _ in range(250):
+    e = random.randint(-200, 200)
+    mm = random.randint(1 << (flt.MB - 2), (1 << (flt.MB - 1)) - 1) * random.choice([1, -1])
+    v = flt.normalise(e, mm)
+    if flt.is_zero(v):
+        continue
+    n += 1
+    got = run_print(v)
+    wn, wd, wk = flt.print_digits(v)
+    if got != (int(wd), wk, wn):
+        bad += 1
+        if bad <= 4:
+            print("  FPRINT %.8g -> %s atteso (%s, %s, %s)" % (float(flt.value(v)), got, wd, wk, wn))
+print("FPRINT: %d casi, %d differenti" % (n, bad))
+if bad:
+    sys.exit(1)
+
+
 # A zero divisor: no pair can stand for "no answer" when every pair is a valid
 # quotient, so FDIV says so in L, the same way the integer divide does.
 mem = [0] * MEMSZ
