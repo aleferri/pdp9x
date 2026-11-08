@@ -22,3 +22,7 @@ FTSCAL: CAL     FSCALE
         HLT
 FTPRN:  CAL     FPRINT
         HLT
+FTFROMI: CAL    FFROMI
+        HLT
+FTTOI:  CAL     FTOI
+        HLT

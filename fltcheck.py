@@ -227,6 +227,58 @@ if bad:
     sys.exit(1)
 
 
+# The conversions both ways.  FFROMI needs no arithmetic of its own: an integer
+# with the exponent set to thirty-five already stands for itself in the form
+# FNORM reads, so the normalising and the range checks come for free.
+def run_fromi(x):
+    mem = [0] * MEMSZ
+    for i in range(0, len(d), 4):
+        mem[i // 4] = struct.unpack('>I', d[i:i + 4])[0] & W
+    v = x & ((1 << 36) - 1)
+    mem[S['MDH']], mem[S['MDL']] = (v >> 18) & W, v & W
+    m = Machine(mem)
+    m.reset()
+    m.pc = S['FTFROMI']
+    m.run(limit=60000)
+    return m.m[S['FAH']], m.m[S['FAL']]
+
+
+def run_toi(v):
+    mem = [0] * MEMSZ
+    for i in range(0, len(d), 4):
+        mem[i // 4] = struct.unpack('>I', d[i:i + 4])[0] & W
+    mem[S['FAH']], mem[S['FAL']] = v
+    m = Machine(mem)
+    m.reset()
+    m.pc = S['FTTOI']
+    m.run(limit=60000)
+    x = (m.m[S['MDH']] << 18) | m.m[S['MDL']]
+    return x - (1 << 36) if x >> 35 else x
+
+
+random.seed(21)
+ints = [0, 1, -1, 7, -7, 131071, -131072, 10 ** 6, -10 ** 6,
+        (1 << 25) - 1, -(1 << 25)]
+ints += [random.randint(-(1 << 25), (1 << 25)) for _ in range(150)]
+bad = 0
+for x in ints:
+    if run_fromi(x) != flt.from_int(x):
+        bad += 1
+        if bad <= 3:
+            print("  FFROMI(%d) -> %s atteso %s" % (x, run_fromi(x), flt.from_int(x)))
+print("FFROMI: %d casi, %d differenti" % (len(ints), bad))
+b2 = 0
+for x in ints:
+    v = flt.from_int(x)
+    if run_toi(v) != flt.to_int(v):
+        b2 += 1
+        if b2 <= 3:
+            print("  FTOI(%d) -> %d atteso %d" % (x, run_toi(v), flt.to_int(v)))
+print("FTOI:   %d casi, %d differenti" % (len(ints), b2))
+if bad or b2:
+    sys.exit(1)
+
+
 # A zero divisor: no pair can stand for "no answer" when every pair is a valid
 # quotient, so FDIV says so in L, the same way the integer divide does.
 mem = [0] * MEMSZ

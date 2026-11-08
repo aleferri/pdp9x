@@ -1068,3 +1068,89 @@ XSHR:   CLL
         RAR
         DAC     XMH
         RET
+
+; FFROMI: the thirty-six bit integer in MDH, MDL becomes the float in FAH, FAL.
+;         FNORM reads its pair as a mantissa scaled by 2^9, so an integer with
+;         the exponent set to thirty-five stands for itself, and the
+;         normalising and the range checks are already written.
+FFROMI: LAC     MDH
+        DAC     FMH
+        LAC     MDL
+        DAC     FML
+        LAC     FC35
+        DAC     FE
+        CAL     FNORM
+        RET
+
+; FTOI: the float in FAH, FAL becomes the thirty-six bit integer in MDH, MDL,
+;       truncated toward zero -- which is FITR, and is not what dropping bits
+;       off a two's complement value does, so the sign comes off first.
+FTOI:   LAC     FAH
+        SKNZ
+        JMP     .zmaybe
+        JMP     .live
+.zmaybe:
+        LAC     FAL
+        SKNZ
+        JMP     .zero
+.live:  CAL     FUNPK
+        CLA
+        DAC     FSGN
+        LAC     FMH
+        SKM
+        JMP     .pos
+        CAL     FNEGM
+        CLA
+        IAC
+        DAC     FSGN
+.pos:   LAC     FC35            ; thirty-five minus the exponent is how far the
+        CIA                     ; pair has to come down to be an integer
+        TAD     FE
+        CIA
+        DAC     FCNT
+        SKM
+        JMP     .down
+        JMP     .big            ; the exponent is past the pair: too large
+.down:  LAC     FCNT
+        SKNZ
+        JMP     .sign
+.dloop: CAL     FMSHR
+        LAC     FCNT
+        TAD     MONE
+        DAC     FCNT
+        SKNZ
+        JMP     .sign
+        JMP     .dloop
+.sign:  LAC     FSGN
+        SKNZ
+        JMP     .store
+        CAL     FNEGM
+.store: LAC     FMH
+        DAC     MDH
+        LAC     FML
+        DAC     MDL
+        CLL
+        RET
+.big:   CLA                     ; nothing sensible to give back, so say so in L
+        DAC     MDH
+        DAC     MDL
+        STL
+        RET
+.zero:  CLA
+        DAC     MDH
+        DAC     MDL
+        CLL
+        RET
+
+; FMSHR: the working pair halves, unsigned -- it holds a magnitude here.
+FMSHR:  CLL
+        LAC     FMH
+        RAR
+        LAC     FML
+        RAR
+        DAC     FML
+        CLL
+        LAC     FMH
+        RAR
+        DAC     FMH
+        RET
