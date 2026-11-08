@@ -501,6 +501,22 @@ re-parse a number the index build already parsed.
 | `0x02000`–`0x1EFFF` | arena | 118784 | program text up from the bottom, heap down from the top |
 | `0x1F000`–`0x1FFFF` | interpreter | 4096 | arithmetic runtime, code, command tables |
 
+The interpreter's page is one page because a direct `CAL` cannot cross one, and
+it is now **nearly full**. What the float work has done to it:
+
+| | | used | free |
+|---|---|---|---|
+| `0x1F000`–`0x1F3FF` | `arithlib` and `fltlib` | 1018 | **6** |
+| `0x1F400`–`0x1FEFF` | `focal.s` | 2497 | 319 |
+| `0x1FF00`–`0x1FFFF` | command tables | 100 | 156 |
+| | | | **481 in all** |
+
+So the float's arithmetic and printing fit, and what is left of the type —
+reading decimals back, and the four operators dispatching on it — has to fit in
+481 words or something has to leave the page. The obvious candidate is the
+float library itself: there are 1536 free words at `0x00A00`, and reaching them
+costs an indirect `CAL` per call rather than a direct one.
+
 Two things decide this shape. The **zero page** is fixed by the instruction
 word: a memory reference carries 11 bits, so every variable has to sit below
 `0x800` whatever else moves. And the **interpreter is one 4K page** because a
