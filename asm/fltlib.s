@@ -902,13 +902,17 @@ FSCALE: LAC     FJ
         DAC     FJP
         JMP     .step
 
-;;; NOT WORKING YET.  It assembles, and the routines under it are exact, but
-;;; the correction loop does not settle: on the pass that returns, FCNT comes
-;;; out as 35 minus the *unscaled* exponent, so the value being measured is not
-;;; the scaled one.  The restore-and-retry path is the place to look -- it puts
-;;; XE, XMH and XML back and jumps to .try, and something there is leaving the
-;;; state of the wrong attempt behind.  Printing 1 gives a mantissa that has not
-;;; come down to an integer at all.
+;;; ALMOST.  241 of 250 values across the whole exponent range now agree with
+;;; the model exactly.  The nine that do not share one shape: the integer comes
+;;; back as the model's divided by ten, with the decimal exponent one too high
+;;; -- so a six digit value is being accepted where the loop should have seen
+;;; it was below a million and come down one more.
+;;;
+;;; They all halt, so it is not the loop failing to settle, and the comparison
+;;; against a million reads correctly when worked through by hand for the
+;;; failing numbers.  Which leaves the possibility that the value compared is
+;;; not the value returned -- that the shift count is one out on these, so that
+;;; .cmp sees twice what comes back.  That is the next thing to instrument.
 ;;;
 ; FPRINT: FAH, FAL -> the seven digit integer in XMH, XML, its decimal exponent
 ;         in FK, and FSGN set when the value was negative.  The value stands
@@ -1012,23 +1016,32 @@ FPRINT: CLA
         JMP     .toosmall
         JMP     .hicheck
 .lowword:
-        LAC     XML
+        LAC     XML             ; FE6L - XML, three ways: below, equal, above
         CIA
         TAD     FE6L
         SKM
-        JMP     .hicheck
-        SKNZ
-        JMP     .hicheck
+        JMP     .lowz           ; zero or positive
+        JMP     .hicheck        ; negative: the value is above a million
+.lowz:  SKNZ
+        JMP     .hicheck        ; exactly a million, which is in range
         JMP     .toosmall
 .hicheck:
         LAC     XMH             ; ten million or more?
         CIA
-        TAD     FE7H
-        SKM
-        JMP     .toobig
+        TAD     FE7H            ; FE7H - XMH: negative means the value is past it
         SKNZ
+        JMP     .hilow          ; equal, so the low words decide
+        SKM
         JMP     .done
+        JMP     .toobig
+.hilow: LAC     XML
+        CIA
+        TAD     FE7L
+        SKM
         JMP     .done
+        SKNZ
+        JMP     .toobig
+        JMP     .toobig
 .toosmall:
         LAC     FK
         TAD     MONE
