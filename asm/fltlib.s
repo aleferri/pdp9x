@@ -74,6 +74,7 @@ FC59:   .dd    59               ; 59/196 is log10(2) to one part in a hundred
 FC196:  .dd    196              ; thousand, and e*59 stays inside a word
 FC7:    .dd    7
 FKNEG:  .dd    0
+FM196:  .dd   -196
 FC35:   .dd    35
 FE6H:   .dd    3                ; a million, as a thirty-six bit pair
 FE6L:   .dd    213568
@@ -84,7 +85,13 @@ PH:     .dd    0                ; the 54-bit product, three words
 PM:     .dd    0
 PL:     .dd    0
 
-        .org    0x1F200
+; The library sits in a page of its own, taken off the top of the arena.  A
+; direct CAL cannot cross a page, and this file calls nothing outside itself
+; and is called from focal.s through a handful of pointers, so the two sets do
+; not need to share one.  That gives back the 506 words it had taken from the
+; page arithlib and the interpreter share, and leaves this one nearly empty for
+; the reading and whatever else the type wants.
+        .org    0x1E000
 
 ; FUNPK: FAH, FAL -> FE and the pair FMH, FML.  No shifting: the mantissa is
 ;        already in place once the exponent is masked off.
@@ -934,27 +941,49 @@ FPRINT: CLA
         DAC     XML
         LAC     FE
         DAC     XE
-        LAC     FE              ; k = e*59/196 + 1.  MUL and DIV are unsigned,
-        SKM                     ; so the sign is taken off and put back; the
-        JMP     .kpos           ; rounding that costs is what the loop corrects
-        CIA
-        DAC     M1
+        LAC     FE              ; k = e*59/196 + 1.  Multiplying by 59 and
+        SKM                     ; dividing by 196 are the only things this file
+        JMP     .kpos           ; wanted from arithlib, and both are by a
+        CIA                     ; constant, so they are done here instead and
+        DAC     FT              ; the library depends on nothing outside itself
         CLA
         IAC
         DAC     FKNEG
         JMP     .kmul
-.kpos:  DAC     M1
+.kpos:  DAC     FT
         CLA
         DAC     FKNEG
-.kmul:  LAC     FC59
-        DAC     M2
-        CAL     MUL
-        DAC     M1
-        LAC     FC196
-        DAC     M2
-        CAL     DIV
+.kmul:  LAC     FT              ; 59 = 64 - 4 - 1
+        SHA
+        SHA
+        SHA
+        SHA
+        SHA
+        SHA
         DAC     FK
-        LAC     FKNEG
+        LAC     FT
+        SHA
+        SHA
+        CIA
+        TAD     FK
+        DAC     FK
+        LAC     FT
+        CIA
+        TAD     FK
+        DAC     FT              ; FT = |e| * 59
+        CLA                     ; and divided by 196 by taking it off
+        DAC     FK
+.kdiv:  LAC     FT
+        TAD     FM196
+        SKM
+        JMP     .ktake
+        JMP     .kneg
+.ktake: DAC     FT
+        LAC     FK
+        IAC
+        DAC     FK
+        JMP     .kdiv
+.kneg:  LAC     FKNEG
         SKNZ
         JMP     .kdone
         LAC     FK

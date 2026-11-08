@@ -444,7 +444,7 @@ def console():
         hits = []
 
         def wr(self, a, v):
-            if (a & 0x1FFFF) >= 0x1F000:
+            if (a & 0x1FFFF) >= 0x1E000:   # the float library's page too
                 ROMProbe.hits.append((a & 0x1FFFF, self.pc))
             return Machine.wr(self, a, v)
 
@@ -460,7 +460,7 @@ def console():
         if keys:
             m.kbd_input = [(c, 0) for c in keys]
         m.run(limit=40_000_000)
-    print("read-only above 0x1F000: %d writes" % len(ROMProbe.hits))
+    print("read-only above 0x1E000: %d writes" % len(ROMProbe.hits))
     assert not ROMProbe.hits, \
         "the interpreter writes into its own code or tables: %s" % ROMProbe.hits[:3]
 

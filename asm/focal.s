@@ -225,8 +225,8 @@ SGKEEP: .dd    0
 VLN:    .dd    0
 C63:    .dd    63
 C37:    .dd    37
-HEAPTOP: .dd   0x1F000          ; the arena ends where the interpreter begins
-HEAP:   .dd    0x1F000          ; and the heap grows down from there
+HEAPTOP: .dd   0x1E000          ; the arena ends below the float library's page
+HEAP:   .dd    0x1E000          ; and the heap grows down from there
 VPTR:   .dd    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         .dd    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         .dd    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0

@@ -499,23 +499,30 @@ re-parse a number the index build already parsed.
 | `0x00800`–`0x009FF` | framebuffer | 512 | 16×32, write only |
 | `0x01000`–`0x01FFF` | stack | 4096 | page 1; `SP` is 12 bits and cannot leave it |
 | `0x02000`–`0x1EFFF` | arena | 118784 | program text up from the bottom, heap down from the top |
+| `0x1E000`–`0x1EFFF` | float library | 4096 | its own page, see below |
 | `0x1F000`–`0x1FFFF` | interpreter | 4096 | arithmetic runtime, code, command tables |
 
-The interpreter's page is one page because a direct `CAL` cannot cross one, and
-it is now **nearly full**. What the float work has done to it:
+A direct `CAL` cannot cross a 4K page, which is why the interpreter is one —
+and the float library had filled the region it shared with `arithlib` down to
+six free words. It is in a page of its own now, taken off the top of the arena
+at a cost of 4096 words in 118784.
 
-| | | used | free |
-|---|---|---|---|
-| `0x1F000`–`0x1F3FF` | `arithlib` and `fltlib` | 1018 | **6** |
-| `0x1F400`–`0x1FEFF` | `focal.s` | 2497 | 319 |
-| `0x1FF00`–`0x1FFFF` | command tables | 100 | 156 |
-| | | | **481 in all** |
+The split works because the two sets barely speak. `fltlib` wanted exactly two
+things from `arithlib`, `MUL` and `DIV`, and both were by a constant: a
+multiply by 59 and a divide by 196, for estimating a decimal exponent. Written
+out in place — the multiply as shifts, the divide by subtraction — the library
+depends on nothing outside itself and nothing calls into it yet.
 
-So the float's arithmetic and printing fit, and what is left of the type —
-reading decimals back, and the four operators dispatching on it — has to fit in
-481 words or something has to leave the page. The obvious candidate is the
-float library itself: there are 1536 free words at `0x00A00`, and reaching them
-costs an indirect `CAL` per call rather than a direct one.
+| | used | free |
+|---|---|---|
+| `fltlib` | ~530 | ~3500 |
+| `arithlib` | 436 | 588 |
+| `focal.s` | 2497 | 319 |
+| command tables | 100 | 156 |
+
+When the type is wired in, `focal.s` will call `fltlib` through about eight
+pointers. Those are indirect, and they are the only ones: one indirection per
+operation, not per step of the loops inside.
 
 Two things decide this shape. The **zero page** is fixed by the instruction
 word: a memory reference carries 11 bits, so every variable has to sit below
